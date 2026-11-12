@@ -246,6 +246,37 @@ tbody tr:nth-child(even) {
   align-items: center;
   gap: 12px;
 }
+.grade-trend svg {
+  display: block;
+  width: 100%;
+  max-width: 860px;
+  margin-block: 16px;
+  overflow: visible;
+}
+.grade-trend svg text {
+  fill: currentColor;
+  font-size: 13px;
+}
+.grade-trend .trend-grid {
+  stroke: currentColor;
+  opacity: .15;
+}
+.grade-trend polyline {
+  fill: none;
+  stroke: #2563eb;
+  stroke-width: 2.5;
+  stroke-linejoin: round;
+}
+.grade-trend circle {
+  fill: #2563eb;
+  cursor: pointer;
+}
+.trend-record {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
 .panel {
   background: #fff;
   border: 1px solid #e2e8f0;

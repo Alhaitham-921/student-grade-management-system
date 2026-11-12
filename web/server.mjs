@@ -401,20 +401,81 @@ app.post("/api/danger/commit", async (req, res, next) => {
     next(e);
   }
 });
+async function readCommittedAudit() {
+  const directory = path.join(process.env.SGMS_DATA, ".sgms");
+  const marker = await readFile(path.join(directory, "current.dat"));
+  const length = marker.readUInt32LE(12);
+  const generation = marker.subarray(16, 16 + length).toString("utf8");
+  if (!/^[a-f0-9]{32}$/.test(generation)) throw Error("数据标记无效");
+  return readFile(path.join(directory, generation, "audit.dat"), "utf8");
+}
+
+app.get("/api/grade-trend", async (req, res, next) => {
+  try {
+    const { scope, id, course } = req.query;
+    const user = req.session.user;
+    if (!["student", "class"].includes(scope) || typeof id !== "string" ||
+        typeof course !== "string" || !course.trim())
+      return res.status(400).json({ error: "请选择学生或班级及科目" });
+    if ((scope === "class" && user.role === 2) ||
+        (user.role === 1 && course !== user.course))
+      return res.status(403).json({ error: "无权查看该成绩曲线" });
+    const snapshot = await rpc("snapshot", user.username);
+    if (snapshot.error) return res.status(403).json(snapshot);
+    const students = snapshot.data.students.filter((student) =>
+      scope === "class" ? String(student.classId) === id : student.id === id,
+    );
+    const visible = scope === "class"
+      ? snapshot.data.classes.some((record) => String(record.id) === id)
+      : students.length > 0;
+    if (!visible) return res.status(403).json({ error: "无权查看该成绩曲线" });
+    const current = new Map(students.flatMap((student) => {
+      const grade = student.grades.find((item) => item.course === course);
+      return grade ? [[student.id, Math.fround(grade.score)]] : [];
+    }));
+    const log = await readCommittedAudit();
+    const scores = new Map();
+    const seen = new Set();
+    const points = [];
+    function addPoint(time) {
+      const count = scores.size;
+      if (!count) return;
+      const score = [...scores.values()].reduce((sum, value) => sum + value, 0) / count;
+      points.push({ time, score, count });
+    }
+    const events = [];
+    for (const line of log.split("\n")) {
+      const [time, , action, detail] = line.split("\t");
+      if (action !== "score") continue;
+      const match = /^student=(\d+) course=(.*?) before=(\S+) after=(\S+)$/.exec(detail);
+      if (!match) continue;
+      const [, student, subject, before, after] = match;
+      if (subject !== course || !current.has(student) || !Number.isFinite(Number(after)))
+        continue;
+      if (!seen.has(student) && Number.isFinite(Number(before)))
+        scores.set(student, Math.fround(Number(before)));
+      seen.add(student);
+      events.push({ time, student, score: Math.fround(Number(after)) });
+    }
+    addPoint("首次记录前");
+    for (const { time, student, score } of events) {
+      scores.set(student, score);
+      addPoint(time);
+    }
+    if ([...current].some(([student, score]) => scores.get(student) !== score)) {
+      for (const [student, score] of current) scores.set(student, score);
+      addPoint("当前成绩");
+    }
+    res.json({ data: points.slice(-100), revision: snapshot.revision });
+  } catch (e) {
+    next(e);
+  }
+});
 app.get("/api/audit", async (req, res, next) => {
   try {
     if (req.session.user.role !== 0 || req.session.user.mustChangePassword)
       return res.status(403).json({ error: "无权查看日志" });
-    const marker = await readFile(
-      path.join(process.env.SGMS_DATA, ".sgms/current.dat"),
-    );
-    const length = marker.readUInt32LE(12),
-      generation = marker.subarray(16, 16 + length).toString("utf8");
-    if (!/^[a-f0-9]{32}$/.test(generation)) throw Error("数据标记无效");
-    const log = await readFile(
-      path.join(process.env.SGMS_DATA, ".sgms", generation, "audit.dat"),
-      "utf8",
-    );
+    const log = await readCommittedAudit();
     res.json({ data: log.slice(-200000) });
   } catch (e) {
     next(e);

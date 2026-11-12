@@ -1,4 +1,5 @@
 import { BookIcon, Status, MyScores } from "./components";
+import { GradeTrend } from "./grade-trend";
 import React, { useState, useEffect } from "react";
 import { createRoot } from "react-dom/client";
 import type { User, Student, Snapshot, Result } from "./types";
@@ -44,12 +45,13 @@ function App() {
           "班级管理",
           "成绩查询",
           "统计分析",
+          "成绩趋势",
           "系统管理",
           "账号设置",
         ]
       : user?.role === 1
-        ? ["成绩管理", "班级统计", "成绩排名", "授权学生", "账号设置"]
-        : ["我的成绩", "我的班级", "账号设置"];
+        ? ["成绩管理", "班级统计", "成绩排名", "成绩趋势", "授权学生", "账号设置"]
+        : ["我的成绩", "成绩趋势", "我的班级", "账号设置"];
   async function refresh() {
     try {
       const r = await api<Snapshot>("snapshot");
@@ -427,6 +429,7 @@ function App() {
               {note}
             </div>
           )}
+          {page === "成绩趋势" && <GradeTrend data={data} user={user} />}
           {page === "系统首页" && (
             <>
               <div className="summary">
