@@ -5,11 +5,16 @@ import type { User, Student, Snapshot, Result } from "./types";
 import "./style.css";
 let csrf = "";
 async function api<T>(url: string, body?: unknown): Promise<Result<T>> {
-  const r = await fetch("/api/" + url, {
-    method: body ? "POST" : "GET",
-    headers: { "Content-Type": "application/json", "x-csrf-token": csrf },
-    body: body ? JSON.stringify(body) : undefined,
-  });
+  let r: Response;
+  try {
+    r = await fetch("/api/" + url, {
+      method: body ? "POST" : "GET",
+      headers: { "Content-Type": "application/json", "x-csrf-token": csrf },
+      body: body ? JSON.stringify(body) : undefined,
+    });
+  } catch {
+    throw Error("无法连接网页服务，请先启动网页端，再重试登录。");
+  }
   const j = await r.json();
   if (j.csrf) csrf = j.csrf;
   if (j.error) throw Error(j.error);
@@ -132,6 +137,8 @@ function App() {
             setBusy(true);
             try {
               const f = new FormData(e.currentTarget);
+              // The service may have restarted while this login page stayed open.
+              await api("session");
               const r = await api<User>("login", Object.fromEntries(f));
               setRev(r.revision);
               setUser(r.data);
