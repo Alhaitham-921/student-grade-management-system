@@ -675,7 +675,7 @@ function App() {
                               })
                             }
                           >
-                            编辑姓名
+                            编辑档案
                           </button>
                         </td>
                       </tr>
@@ -1047,6 +1047,7 @@ function App() {
                 ) : (
                   Object.entries(drawer.value)
                     .filter(([k]) => !["grades", "teachers"].includes(k))
+                    .filter(([k]) => !(k === "password" && drawer.op === "teacher" && data.users.some(u => u.username === drawer.value.id)))
                     .map(([k, v]) => (
                       <label key={k}>
                         {(
@@ -1114,6 +1115,7 @@ function App() {
                                 )
                               )
                             }
+                            readOnly={k === "id" && drawer.op === "teacher" && data.users.some(u => u.username === drawer.value.id)}
                             type={
                               k === "password"
                                 ? "password"
