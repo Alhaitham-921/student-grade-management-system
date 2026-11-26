@@ -137,15 +137,17 @@ function App() {
           onSubmit={async (e) => {
             e.preventDefault();
             setBusy(true);
+            setError("");
             try {
               const f = new FormData(e.currentTarget);
               // The service may have restarted while this login page stayed open.
               await api("session");
               const r = await api<User>("login", Object.fromEntries(f));
               setRev(r.revision);
+              setError("");
               setUser(r.data);
             } catch (e) {
-              setError(String(e));
+              setError(e instanceof Error ? e.message : String(e));
             } finally {
               setBusy(false);
             }
@@ -283,6 +285,7 @@ function App() {
             onClick={async () => {
               await api("logout", {});
               await api("session");
+              setError("");
               setUser(null);
               setData({ students: [], classes: [], users: [] });
             }}
