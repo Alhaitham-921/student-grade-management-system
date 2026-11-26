@@ -175,6 +175,10 @@ app.post("/api/action/:op", async (req, res, next) => {
       req.session.user.mustChangePassword = false;
       await revoke(req.session.user.username, req.sessionID);
     }
+    if (!r.error && req.params.op === "teacher") {
+      // A teacher must sign in again to refresh the course shown in their UI.
+      await revoke(req.body.params.id);
+    }
     res.status(r.error ? 409 : 200).json(r);
   } catch (e) {
     next(e);
