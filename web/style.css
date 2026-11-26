@@ -497,6 +497,7 @@ fieldset {
   display: block;
   flex: none;
 }
+th.score-status,
 td:has(.status) {
   text-align: center;
 }
@@ -505,3 +506,4 @@ main:has(.summary) .table td {
   padding-top: 10px;
   padding-bottom: 10px;
 }
+.table tbody tr.own-rank { background: #e4effb; font-weight: 700; }

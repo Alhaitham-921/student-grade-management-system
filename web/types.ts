@@ -26,6 +26,7 @@ export interface Snapshot {
   students: Student[];
   classes: ClassRecord[];
   users: User[];
+  classRanking?: Pick<Student, "id" | "name" | "grades">[];
 }
 export interface Result<T> {
   data: T;

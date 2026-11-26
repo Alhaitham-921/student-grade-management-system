@@ -96,7 +96,7 @@ export function MyScores({
             <tr>
               <th>科目</th>
               <th>成绩</th>
-              <th>状态</th>
+              <th className="score-status">状态</th>
             </tr>
           </thead>
           <tbody>

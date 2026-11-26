@@ -1,4 +1,5 @@
 import { BookIcon, Status, MyScores } from "./components";
+import { ClassRanking } from "./class-ranking";
 import { GradeTrend } from "./grade-trend";
 import React, { useState, useEffect } from "react";
 import { createRoot } from "react-dom/client";
@@ -367,7 +368,7 @@ function App() {
                     onClick={() =>
                       setDrawer({
                         op: "grade",
-                        value: { id: rows[0]?.id || "", score: "" },
+                        value: { id: rows[0]?.id || "", score: "", exam: "" },
                       })
                     }
                   >
@@ -480,6 +481,12 @@ function App() {
                 className={className(s.classId)}
               />
             ))}
+          {page === "我的成绩" && user.role === 2 && (
+            <>
+              <h2>历次成绩记录</h2>
+              <GradeTrend data={data} user={user} />
+            </>
+          )}
           {studentTable && page !== "我的成绩" && (
             <>
               {user.role !== 2 && filter}
@@ -589,7 +596,7 @@ function App() {
                                 onClick={() =>
                                   setDrawer({
                                     op: "grade",
-                                    value: { id: s.id, score: score(s) ?? "" },
+                                    value: { id: s.id, score: score(s) ?? "", exam: "" },
                                   })
                                 }
                               >
@@ -639,14 +646,7 @@ function App() {
               </section>
             </>
           )}
-          {page === "我的班级" &&
-            data.classes.map((c) => (
-              <section className="panel" key={c.id}>
-                <h2>{c.name}</h2>
-                <p>状态：{c.inactive ? "停用" : "启用"}</p>
-                <p>班级由管理员统一分配。</p>
-              </section>
-            ))}
+          {page === "我的班级" && user.role === 2 && <ClassRanking data={data} username={user.username} />}
           {page === "教师管理" && (
             <section className="table">
               <table>
@@ -1064,6 +1064,7 @@ function App() {
                             classId: "班级",
                             inactive: "停用班级",
                             score: "成绩（0–100）",
+                            exam: "考试名称（选填）",
                             password: "密码",
                             confirm:
                               drawer.op === "clear"
@@ -1113,7 +1114,7 @@ function App() {
                         ) : (
                           <input
                             required={
-                              !(
+                              k !== "exam" && !(
                                 k === "password" &&
                                 drawer.op === "teacher" &&
                                 data.users.some(

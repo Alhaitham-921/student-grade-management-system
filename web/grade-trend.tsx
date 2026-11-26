@@ -5,6 +5,7 @@ interface Point {
   time: string;
   score: number;
   count: number;
+  exam?: string;
 }
 
 const formatScore = (score: number) =>
@@ -103,7 +104,7 @@ export function GradeTrend({ data, user }: { data: Snapshot; user: User }) {
           <label className="trend-record">
             查看记录
             <select value={active ?? points.length - 1} onChange={(event) => setActive(Number(event.target.value))}>
-              {points.map((item, index) => <option key={index} value={index}>{index + 1}. {item.time}</option>)}
+              {points.map((item, index) => <option key={index} value={index}>{index + 1}. {item.exam && `${item.exam} · `}{item.time}</option>)}
             </select>
           </label>
           <p aria-live="polite"><strong>{formatScore(point.score)} 分</strong>

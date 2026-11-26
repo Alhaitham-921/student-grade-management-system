@@ -441,36 +441,53 @@ app.get("/api/grade-trend", async (req, res, next) => {
     const scores = new Map();
     const seen = new Set();
     const points = [];
-    function addPoint(time) {
+    function addPoint(time, exam) {
       const count = scores.size;
       if (!count) return;
       const score = [...scores.values()].reduce((sum, value) => sum + value, 0) / count;
-      points.push({ time, score, count });
+      points.push({ time, score, count, exam });
     }
     const events = [];
+    const namedScores = new Map();
     for (const line of log.split("\n")) {
       const [time, , action, detail] = line.split("\t");
-      if (action !== "score") continue;
-      const match = /^student=(\d+) course=(.*?) before=(\S+) after=(\S+)$/.exec(detail);
+      if (action === "student-delete" || action === "student-create" || action === "users-clear") {
+        for (const student of current.keys()) {
+          if (action !== "users-clear" && detail !== student) continue;
+          scores.delete(student);
+          seen.delete(student);
+          namedScores.delete(student);
+          for (let i = events.length - 1; i >= 0; i--) {
+            if (events[i].student === student) events.splice(i, 1);
+          }
+        }
+      }
+      if (action !== "score" && action !== "exam-score") continue;
+      const match = /^student=(\d+) course=(.*?) before=(\S+) after=(\S+)(?: exam=(.+))?$/.exec(detail);
       if (!match) continue;
-      const [, student, subject, before, after] = match;
+      const [, student, subject, before, after, exam] = match;
       if (subject !== course || !current.has(student) || !Number.isFinite(Number(after)))
         continue;
+      const signature = JSON.stringify([before === "NA" ? "--" : before, after]);
+      const named = namedScores.get(student);
+      namedScores.delete(student);
+      if (action === "exam-score" && before !== after) namedScores.set(student, signature);
+      if (action === "score" && named === signature) continue;
       if (!seen.has(student) && Number.isFinite(Number(before)))
         scores.set(student, Math.fround(Number(before)));
       seen.add(student);
-      events.push({ time, student, score: Math.fround(Number(after)) });
+      events.push({ time, student, score: Math.fround(Number(after)), exam });
     }
     addPoint("首次记录前");
-    for (const { time, student, score } of events) {
+    for (const { time, student, score, exam } of events) {
       scores.set(student, score);
-      addPoint(time);
+      addPoint(time, scope === "student" ? exam : undefined);
     }
     if ([...current].some(([student, score]) => scores.get(student) !== score)) {
       for (const [student, score] of current) scores.set(student, score);
       addPoint("当前成绩");
     }
-    res.json({ data: points.slice(-100), revision: snapshot.revision });
+    res.json({ data: user.role === 2 ? points : points.slice(-100), revision: snapshot.revision });
   } catch (e) {
     next(e);
   }

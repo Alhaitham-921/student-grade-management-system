@@ -11,10 +11,41 @@ static int actor(const char*id){for(int i=0;i<userCount;i++)if(!strcmp(id,users[
 static int visible(Student*s){return currentUser.type==ADMIN||(currentUser.type==TEACHER&&hasTeacherAccess(s))||(currentUser.type==STUDENT&&!strcmp(currentUser.username,s->stuNum));}
 static cJSON* userView(int i){cJSON*j=cJSON_CreateObject();text(j,"username",users[i].username);text(j,"name",displayName(users[i].username));cJSON_AddNumberToObject(j,"role",users[i].type);text(j,"course",users[i].teachCourse);cJSON_AddBoolToObject(j,"mustChangePassword",users[i].type==ADMIN&&verifyPassword("admin",users[i].password));return j;}
 static cJSON* snapshot(void){cJSON*j=cJSON_CreateObject(),*ss=cJSON_AddArrayToObject(j,"students"),*cc=cJSON_AddArrayToObject(j,"classes"),*uu=cJSON_AddArrayToObject(j,"users");for(int i=0;i<studentCount;i++){Student*s=&students[i];if(!visible(s))continue;cJSON*r=cJSON_CreateObject();text(r,"id",s->stuNum);text(r,"name",s->name);cJSON_AddNumberToObject(r,"classId",studentClass(s->stuNum));cJSON*cs=cJSON_AddArrayToObject(r,"grades");for(int k=0;k<s->courseCount;k++){cJSON*g=cJSON_CreateObject();text(g,"course",s->courses[k].course);cJSON_AddNumberToObject(g,"score",s->courses[k].score);cJSON_AddItemToArray(cs,g);}cJSON*t=cJSON_AddArrayToObject(r,"teachers");for(int k=0;k<s->teacherCount;k++)cJSON_AddItemToArray(t,cJSON_CreateString(s->teachers[k]));cJSON_AddItemToArray(ss,r);}for(int c=0;c<classCount;c++){int show=currentUser.type==ADMIN;for(int i=0;i<studentCount;i++)if(visible(&students[i])&&studentClass(students[i].stuNum)==c)show=1;if(!show)continue;cJSON*r=cJSON_CreateObject();cJSON_AddNumberToObject(r,"id",c);text(r,"name",schoolClasses[c].name);cJSON_AddBoolToObject(r,"inactive",classInactive[c]);cJSON_AddItemToArray(cc,r);}for(int i=0;i<userCount;i++)if(currentUser.type==ADMIN||!strcmp(users[i].username,currentUser.username))cJSON_AddItemToArray(uu,userView(i));return j;}
+static void addClassRanking(cJSON *data) {
+    cJSON *members = cJSON_AddArrayToObject(data, "classRanking");
+    int classId = studentClass(currentUser.username);
+    if (classId < 0 || classId >= classCount) return;
+    for (int i = 0; i < studentCount; i++) {
+        Student *student = &students[i];
+        if (studentClass(student->stuNum) != classId) continue;
+        cJSON *member = cJSON_CreateObject();
+        text(member, "id", student->stuNum);
+        text(member, "name", student->name);
+        cJSON *grades = cJSON_AddArrayToObject(member, "grades");
+        for (int k = 0; k < student->courseCount; k++) {
+            cJSON *grade = cJSON_CreateObject();
+            text(grade, "course", student->courses[k].course);
+            cJSON_AddNumberToObject(grade, "score", student->courses[k].score);
+            cJSON_AddItemToArray(grades, grade);
+        }
+        cJSON_AddItemToArray(members, member);
+    }
+}
 #include "extended.h"
 static const char* mutate(const char*op,cJSON*p){
  if(!strcmp(op,"password")){const char*old=str(p,"oldPassword"),*pass=str(p,"password");if(!verifyPassword(old,currentUser.password))return "当前密码错误";if(strlen(pass)<6||strlen(pass)>19||!strcmp(pass,"admin"))return "密码须为6–19字节，不能使用默认密码";int i=actor(currentUser.username);hashPassword(pass,users[i].password);auditEvent("password-change",currentUser.username);return saveAll()?NULL:"保存失败，已回滚";}
- if(!strcmp(op,"grade")){int i=findStudentIndex(str(p,"id"));cJSON*v=cJSON_GetObjectItem(p,"score");if(currentUser.type!=TEACHER||i<0||!hasTeacherAccess(&students[i]))return "无权操作";if(!cJSON_IsNumber(v)||!isfinite(v->valuedouble)||v->valuedouble<0||v->valuedouble>100)return "成绩必须为0–100";Student*s=&students[i];int k=courseIndex(s,currentUser.teachCourse);if(k<0){int c=studentClass(s->stuNum);if(c<0||classInactive[c]||s->courseCount>=MAX_COURSES)return "班级停用或课程容量已满";k=s->courseCount++;strcpy(s->courses[k].course,currentUser.teachCourse);}s->courses[k].score=(float)v->valuedouble;return saveAll()?NULL:"保存失败，已回滚";}
+ if(!strcmp(op,"grade")){int i=findStudentIndex(str(p,"id"));cJSON*v=cJSON_GetObjectItem(p,"score");if(currentUser.type!=TEACHER||i<0||!hasTeacherAccess(&students[i]))return "无权操作";if(!cJSON_IsNumber(v)||!isfinite(v->valuedouble)||v->valuedouble<0||v->valuedouble>100)return "成绩必须为0–100";Student*s=&students[i];int k=courseIndex(s,currentUser.teachCourse);
+ char before[32] = "NA";
+ if (k >= 0) snprintf(before, sizeof(before), "%.9g", s->courses[k].score);
+ const char *exam = str(p, "exam");
+ if (strlen(exam) > 60 || strpbrk(exam, "\r\n\t")) return "考试名称过长或包含无效字符";
+ if(k<0){int c=studentClass(s->stuNum);if(c<0||classInactive[c]||s->courseCount>=MAX_COURSES)return "班级停用或课程容量已满";k=s->courseCount++;strcpy(s->courses[k].course,currentUser.teachCourse);}s->courses[k].score=(float)v->valuedouble;
+ char detail[256];
+ snprintf(detail, sizeof(detail), "student=%s course=%s before=%s after=%.9g%s%s",
+     s->stuNum, currentUser.teachCourse, before, s->courses[k].score,
+     *exam ? " exam=" : "", exam);
+ if (*exam) auditEvent("exam-score", detail);
+ return saveAll()?NULL:"保存失败，已回滚";}
  if(!strcmp(op,"batch"))return extended(op,p);
  if(currentUser.type!=ADMIN)return "无权操作";
  if(!strcmp(op,"seed"))return seedDemoData(1)?NULL:"示例数据初始化失败或已执行";
@@ -23,4 +54,8 @@ static const char* mutate(const char*op,cJSON*p){
  if(!strcmp(op,"student")){Student s={0};const char*id=str(p,"id"),*name=str(p,"name");int c=num(p,"classId");if(!validStudentId(id)||!validPersonName(name)||strlen(name)>=20||c<0||c>=classCount||classInactive[c])return "学生字段或班级无效";strcpy(s.stuNum,id);strcpy(s.name,name);cJSON*t=cJSON_GetObjectItem(p,"teachers");if(!cJSON_IsArray(t)||cJSON_GetArraySize(t)<1||cJSON_GetArraySize(t)>10)return "须选择1–10位教师";cJSON*v; cJSON_ArrayForEach(v,t){if(!cJSON_IsString(v)||strlen(v->valuestring)>=20)return "教师无效";int found=0;for(int i=0;i<userCount;i++)if(users[i].type==TEACHER&&!strcmp(users[i].username,v->valuestring))found=1;if(!found)return "教师不存在";for(int k=0;k<s.teacherCount;k++)if(!strcmp(s.teachers[k],v->valuestring))return "教师重复";strcpy(s.teachers[s.teacherCount++],v->valuestring);}int i=findStudentIndex(id);if(i<0)return createStudent(&s,c)==RESULT_OK?NULL:"创建失败";strcpy(students[i].name,name);memcpy(students[i].teachers,s.teachers,sizeof(s.teachers));students[i].teacherCount=s.teacherCount;for(int u=0;u<userCount;u++)if(!strcmp(users[u].username,id))strcpy(userDisplayNames[u],name);removeClassMember(id);strcpy(schoolClasses[c].members[schoolClasses[c].count++],id);auditEvent("web-student",id);return saveAll()?NULL:"保存失败";}
  return extended(op,p);
 }
-int main(void){FILE*out=_fdopen(_dup(_fileno(stdout)),"w");_dup2(_fileno(stderr),_fileno(stdout));if(!storageOpen())return 1;loadAll();initSystem();if(!migrateTeachers())return 1;fprintf(out,"{\"ready\":true}\n");fflush(out);char*line=malloc(1024*1024);while(fgets(line,1024*1024,stdin)){cJSON*q=cJSON_Parse(line),*r=cJSON_CreateObject(),*p=cJSON_GetObjectItem(q,"params");const char*op=str(q,"op");const char*error=NULL;cJSON_AddNumberToObject(r,"id",num(q,"id"));memset(&currentUser,0,sizeof(currentUser));if(!strcmp(op,"login")){int i=actor(str(p,"username"));if(i<0||!verifyPassword(str(p,"password"),users[i].password)||(users[i].type==TEACHER&&!validPersonName(userDisplayNames[i])))error="账号、密码错误或教师姓名待完善";else cJSON_AddItemToObject(r,"data",userView(i));auditLogin(str(p,"username"),error==NULL);}else{int i=actor(str(q,"actor"));if(i<0)error="登录已失效";else if(currentUser.type==ADMIN&&verifyPassword("admin",currentUser.password)&&strcmp(op,"password"))error="请先修改默认密码";else if(!strcmp(op,"snapshot"))cJSON_AddItemToObject(r,"data",snapshot());else if((unsigned)num(q,"revision")!=revision)error="数据已更新，请刷新后重试";else{error=mutate(op,p);if(!error){revision++;cJSON_AddBoolToObject(r,"data",1);}}}if(error)text(r,"error",error);cJSON_AddNumberToObject(r,"revision",revision);char*s=cJSON_PrintUnformatted(r);fprintf(out,"%s\n",s);fflush(out);free(s);cJSON_Delete(r);cJSON_Delete(q);memset(&currentUser,0,sizeof(currentUser));}free(line);return 0;}
+int main(void){FILE*out=_fdopen(_dup(_fileno(stdout)),"w");_dup2(_fileno(stderr),_fileno(stdout));if(!storageOpen())return 1;loadAll();initSystem();if(!migrateTeachers())return 1;fprintf(out,"{\"ready\":true}\n");fflush(out);char*line=malloc(1024*1024);while(fgets(line,1024*1024,stdin)){cJSON*q=cJSON_Parse(line),*r=cJSON_CreateObject(),*p=cJSON_GetObjectItem(q,"params");const char*op=str(q,"op");const char*error=NULL;cJSON_AddNumberToObject(r,"id",num(q,"id"));memset(&currentUser,0,sizeof(currentUser));if(!strcmp(op,"login")){int i=actor(str(p,"username"));if(i<0||!verifyPassword(str(p,"password"),users[i].password)||(users[i].type==TEACHER&&!validPersonName(userDisplayNames[i])))error="账号、密码错误或教师姓名待完善";else cJSON_AddItemToObject(r,"data",userView(i));auditLogin(str(p,"username"),error==NULL);}else{int i=actor(str(q,"actor"));if(i<0)error="登录已失效";else if(currentUser.type==ADMIN&&verifyPassword("admin",currentUser.password)&&strcmp(op,"password"))error="请先修改默认密码";else if(!strcmp(op,"snapshot")){
+    cJSON *data = snapshot();
+    if (currentUser.type == STUDENT) addClassRanking(data);
+    cJSON_AddItemToObject(r,"data",data);
+}else if((unsigned)num(q,"revision")!=revision)error="数据已更新，请刷新后重试";else{error=mutate(op,p);if(!error){revision++;cJSON_AddBoolToObject(r,"data",1);}}}if(error)text(r,"error",error);cJSON_AddNumberToObject(r,"revision",revision);char*s=cJSON_PrintUnformatted(r);fprintf(out,"%s\n",s);fflush(out);free(s);cJSON_Delete(r);cJSON_Delete(q);memset(&currentUser,0,sizeof(currentUser));}free(line);return 0;}
