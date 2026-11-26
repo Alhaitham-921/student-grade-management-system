@@ -98,8 +98,8 @@ const accountIds = [...studentIds, ...teachers.map(({ id }) => id)];
 assert(!initial.users.some(({ username }) => accountIds.includes(username)) &&
   !initial.classes.some(({ name }) => classes.some((group) => group.name === name)),
   "演示账号或班级已存在。本次未写入数据。");
-assert(initial.users.length + accountIds.length <= 100 &&
-  initial.students.length + studentIds.length <= 100 && initial.classes.length + classes.length <= 50,
+assert(initial.users.length + accountIds.length <= 300 &&
+  initial.students.length + studentIds.length <= 250 && initial.classes.length + classes.length <= 50,
   "剩余容量不足。本次未写入数据。");
 
 for (const teacher of teachers) await admin.action("teacher", teacher);
