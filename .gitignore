@@ -59,3 +59,5 @@ legacy-backup-*/
 /web/node_modules/
 /web/dist/
 /web/routes.inc
+# Presentation scratch files and superseded local drafts
+/答辩材料/.build/
