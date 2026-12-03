@@ -11,7 +11,7 @@ interface Point {
 const formatScore = (score: number) =>
   score.toLocaleString("zh-CN", { maximumFractionDigits: 2 });
 
-export function GradeTrend({ data, user }: { data: Snapshot; user: User }) {
+export function GradeTrend({ data, user, revision }: { data: Snapshot; user: User; revision: number }) {
   const [scope, setScope] = useState("student");
   const [selection, setSelection] = useState("");
   const [subject, setSubject] = useState("");
@@ -50,7 +50,7 @@ export function GradeTrend({ data, user }: { data: Snapshot; user: User }) {
         if (!controller.signal.aborted) setResult({ url, points: [], error: error.message });
       });
     return () => controller.abort();
-  }, [url]);
+  }, [url, revision]);
   const displayed = result?.url === url ? result : undefined;
   const points = displayed?.points ?? [];
   const point = points[active ?? points.length - 1];

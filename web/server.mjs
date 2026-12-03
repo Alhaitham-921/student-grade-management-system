@@ -1,3 +1,4 @@
+import { gradeHistory, trendPoints } from "./grade-history.mjs";
 import express from "express";
 import session from "express-session";
 import createStore from "memorystore";
@@ -165,10 +166,26 @@ app.post("/api/action/:op", async (req, res, next) => {
       )
     )
       return res.status(404).json({ error: "操作不存在" });
+    let params = req.body.params;
+    if (req.params.op === "grade" && params?.mode === "correct") {
+      const user = req.session.user;
+      if (user.role !== 1) return res.status(403).json({ error: "仅任课教师可更正成绩" });
+      const snapshot = await rpc("snapshot", user.username);
+      if (snapshot.error || snapshot.revision !== req.body.revision)
+        return res.status(409).json({ error: "数据已更新，请刷新后重新选择考试" });
+      const student = snapshot.data.students.find(s => s.id === params.id);
+      const grade = student?.grades.find(g => g.course === user.course);
+      if (!grade) return res.status(409).json({ error: "没有可更正的考试" });
+      const current = new Map([[student.id, Math.fround(grade.score)]]);
+      const records = gradeHistory(await readCommittedAudit(), current, user.course).get(student.id);
+      const selected = records.find(r => r.record === params.record);
+      if (!selected) return res.status(409).json({ error: "请选择有效的考试记录" });
+      params = { ...params, original: selected.score, current: selected === records.at(-1) };
+    }
     const r = await rpc(
       req.params.op,
       req.session.user.username,
-      req.body.params,
+      params,
       req.body.revision,
     );
     if (!r.error && req.params.op === "password") {
@@ -235,10 +252,12 @@ app.post("/api/csv/preview", async (req, res, next) => {
   try {
     if (req.session.user.role !== 1)
       return res.status(403).json({ error: "只有教师可以导入" });
+    const overwrite = req.body.overwrite === true;
     const { text, classId } = req.body;
     const parsed = parseCSV(text);
     const snap = await rpc("snapshot", req.session.user.username);
     const course = req.session.user.course;
+    const preview = [];
     const errors = [],
       rows = [],
       seen = new Set();
@@ -258,6 +277,7 @@ app.post("/api/csv/preview", async (req, res, next) => {
         co = f.at(-2),
         raw = f.at(-1),
         s = snap.data.students.find((s) => s.id === id);
+      const original = s?.grades.find(g => g.course === course)?.score ?? null;
       const reason =
         f.length !== columns || ![3, 4].includes(f.length)
           ? "列数错误"
@@ -273,7 +293,7 @@ app.post("/api/csv/preview", async (req, res, next) => {
                     ? "不是任教科目"
                     : seen.has(id)
                       ? "重复学生"
-                      : s.grades.some((g) => g.course === co)
+                      : original !== null && !overwrite
                         ? "已有成绩，不能覆盖"
                         : !/^\s*[+-]?(?:\d+(?:\.\d*)?|\.\d+)(?:[eE][+-]?\d+)?\s*$/.test(
                               raw,
@@ -283,6 +303,7 @@ app.post("/api/csv/preview", async (req, res, next) => {
                             Number(raw) > 100
                           ? "成绩无效"
                           : null;
+      preview.push({ line: r.line, id, name: name || s?.name, course: co, original, raw, error: reason });
       seen.add(id);
       if (reason) errors.push({ line: r.line, error: reason });
       else rows.push({ id, name, course: co, score: Number(raw) });
@@ -295,10 +316,11 @@ app.post("/api/csv/preview", async (req, res, next) => {
       rows,
       errors,
       classId,
+      overwrite,
       revision: snap.revision,
       expires: Date.now() + 120000,
     };
-    res.json({ data: { token, rows, errors } });
+    res.json({ data: { token, rows, errors, preview } });
   } catch (e) {
     next(e);
   }
@@ -317,7 +339,7 @@ app.post("/api/csv/commit", async (req, res, next) => {
     const r = await rpc(
       "batch",
       req.session.user.username,
-      { rows: p.rows, classId: p.classId },
+      { rows: p.rows, classId: p.classId, overwrite: p.overwrite },
       p.revision,
     );
     res.status(r.error ? 409 : 200).json(r);
@@ -437,57 +459,9 @@ app.get("/api/grade-trend", async (req, res, next) => {
       const grade = student.grades.find((item) => item.course === course);
       return grade ? [[student.id, Math.fround(grade.score)]] : [];
     }));
-    const log = await readCommittedAudit();
-    const scores = new Map();
-    const seen = new Set();
-    const points = [];
-    function addPoint(time, exam) {
-      const count = scores.size;
-      if (!count) return;
-      const score = [...scores.values()].reduce((sum, value) => sum + value, 0) / count;
-      points.push({ time, score, count, exam });
-    }
-    const events = [];
-    const namedScores = new Map();
-    for (const line of log.split("\n")) {
-      const [time, , action, detail] = line.split("\t");
-      if (action === "student-delete" || action === "student-create" || action === "users-clear") {
-        for (const student of current.keys()) {
-          if (action !== "users-clear" && detail !== student) continue;
-          scores.delete(student);
-          seen.delete(student);
-          namedScores.delete(student);
-          for (let i = events.length - 1; i >= 0; i--) {
-            if (events[i].student === student) events.splice(i, 1);
-          }
-        }
-      }
-      if (action !== "score" && action !== "exam-score") continue;
-      const match = /^student=(\d+) course=(.*?) before=(\S+) after=(\S+)(?: exam=(.+))?$/.exec(detail);
-      if (!match) continue;
-      const [, student, subject, before, after, exam] = match;
-      if (subject !== course || !current.has(student) || !Number.isFinite(Number(after)))
-        continue;
-      const signature = JSON.stringify([before === "NA" ? "--" : before, after]);
-      const named = namedScores.get(student);
-      namedScores.delete(student);
-      if (action === "exam-score" && before !== after) namedScores.set(student, signature);
-      if (action === "score" && named === signature) continue;
-      if (!seen.has(student) && Number.isFinite(Number(before)))
-        scores.set(student, Math.fround(Number(before)));
-      seen.add(student);
-      events.push({ time, student, score: Math.fround(Number(after)), exam });
-    }
-    addPoint("首次记录前");
-    for (const { time, student, score, exam } of events) {
-      scores.set(student, score);
-      addPoint(time, scope === "student" ? exam : undefined);
-    }
-    if ([...current].some(([student, score]) => scores.get(student) !== score)) {
-      for (const [student, score] of current) scores.set(student, score);
-      addPoint("当前成绩");
-    }
-    res.json({ data: user.role === 2 ? points : points.slice(-100), revision: snapshot.revision });
+    const histories = gradeHistory(await readCommittedAudit(), current, course);
+    const points = trendPoints(histories, scope);
+    res.json({ data: scope === "student" ? points : points.slice(-100), revision: snapshot.revision });
   } catch (e) {
     next(e);
   }

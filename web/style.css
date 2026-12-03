@@ -507,3 +507,10 @@ main:has(.summary) .table td {
   padding-bottom: 10px;
 }
 .table tbody tr.own-rank { background: #e4effb; font-weight: 700; }
+
+.missing-filter { background: transparent; color: inherit; padding: 3px 8px; text-align: left; }
+.missing-filter[aria-pressed=true] { background: #e8efff; color: #214da2; }
+.grade-buttons { display: flex; flex-wrap: wrap; gap: 8px; border: 0; padding: 0; }
+.drawer:has(.csv-table) { width: min(790px, 100%); }
+.csv-table { overflow-x: auto; margin: 1rem 0; }
+.csv-table th, .csv-table td { white-space: nowrap; }

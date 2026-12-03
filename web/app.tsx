@@ -1,3 +1,4 @@
+import { GradeEntry, type GradeInput } from "./grade-entry";
 import { BookIcon, Status, MyScores } from "./components";
 import { ClassRanking } from "./class-ranking";
 import { GradeTrend } from "./grade-trend";
@@ -38,6 +39,7 @@ function App() {
     [query, setQuery] = useState(""),
     [cls, setCls] = useState(""),
     [course, setCourse] = useState(""),
+    [missingOnly, setMissingOnly] = useState(false),
     [index, setIndex] = useState(1),
     [drawer, setDrawer] = useState<{ op: string; value: any } | null>(null),
     [busy, setBusy] = useState(false),
@@ -115,15 +117,55 @@ function App() {
   const courses = [
     ...new Set(data.students.flatMap((s) => s.grades.map((g) => g.course))),
   ];
-  const rows = data.students.filter(
-    (s) =>
+  const matchesFilter = (s: Student) =>
       (!cls || String(s.classId) === cls) &&
-      (!query || s.id.includes(query) || s.name.includes(query)),
-  );
+      (!query || s.id.includes(query) || s.name.includes(query));
+  const matched = data.students.filter(matchesFilter);
   const score = (s: Student) =>
     s.grades.find((g) => g.course === selectedCourse)?.score ?? null;
+  const missing = matched.filter(s => score(s) === null);
+  const rows = missingOnly && page === "成绩管理" ? missing : matched;
+  const tablePage = Math.min(index, Math.max(1, Math.ceil(rows.length / 10)));
+  function openGrade(student: Student, exam = "") {
+    setError("");
+    setDrawer({ op: "grade", value: { id: student.id, exam } });
+  }
+  async function saveGrade(input: GradeInput, advance: boolean) {
+    setBusy(true);
+    setError("");
+    try {
+      await api("action/grade", { params: input, revision: rev });
+      setDrawer(null);
+      setNote("成绩已保存");
+      const latest = await api<Snapshot>("snapshot");
+      setData(latest.data);
+      setRev(latest.revision);
+      if (advance) {
+        const pending = latest.data.students.filter(s => matchesFilter(s) &&
+          !latest.data.classes.find(c => c.id === s.classId)?.inactive &&
+          !s.grades.some(g => g.course === selectedCourse));
+        const position = latest.data.students.findIndex(s => s.id === input.id);
+        const next = latest.data.students.slice(position + 1).find(s => pending.includes(s)) ?? pending[0];
+        if (next) openGrade(next, input.exam);
+        else setNote("成绩已保存，当前范围已无待补录学生");
+      }
+    } catch (e) {
+      setError(String(e));
+      await refresh();
+    } finally { setBusy(false); }
+  }
+  async function previewCsv(text: string, classId: number, overwrite: boolean) {
+    setBusy(true);
+    setError("");
+    try {
+      const result = await api<any>("csv/preview", { text, classId, overwrite });
+      setDrawer({ op: "csv", value: { ...result.data, text, classId, overwrite } });
+    } catch (e) { setError(String(e)); }
+    finally { setBusy(false); }
+  }
   function changePage(n: string) {
     setPage(n);
+    setMissingOnly(false);
     setIndex(1);
     setQuery("");
     setCls("");
@@ -191,7 +233,7 @@ function App() {
     <div className="filters">
       <label>
         班级
-        <select
+        <select aria-label="班级"
           value={cls}
           onChange={(e) => {
             setCls(e.target.value);
@@ -237,6 +279,8 @@ function App() {
           setQuery("");
           setCls("");
           setCourse("");
+          setMissingOnly(false);
+          setIndex(1);
         }}
       >
         重置
@@ -287,6 +331,10 @@ function App() {
               await api("logout", {});
               await api("session");
               setError("");
+              setMissingOnly(false);
+              setCls("");
+              setQuery("");
+              setIndex(1);
               setUser(null);
               setData({ students: [], classes: [], users: [] });
             }}
@@ -364,20 +412,14 @@ function App() {
               )}
               {page === "成绩管理" && (
                 <>
-                  <button
-                    onClick={() =>
-                      setDrawer({
-                        op: "grade",
-                        value: { id: rows[0]?.id || "", score: "", exam: "" },
-                      })
-                    }
-                  >
+                  <button disabled={!rows.length} onClick={() => openGrade(missing[0] ?? rows[0])}>
                     录入成绩
                   </button>
                   <label className="fileButton">
                     导入 CSV
                     <input
                       type="file"
+                      disabled={busy}
                       accept=".csv"
                       onChange={async (e) => {
                         const f = e.target.files?.[0];
@@ -385,11 +427,7 @@ function App() {
                         try {
                           if (!cls) throw Error("请先选择班级");
                           const text = await f.text();
-                          const r = await api<any>("csv/preview", {
-                            text,
-                            classId: Number(cls),
-                          });
-                          setDrawer({ op: "csv", value: r.data });
+                          await previewCsv(text, Number(cls), false);
                         } catch (e) {
                           setError(String(e));
                         }
@@ -440,7 +478,7 @@ function App() {
               {note}
             </div>
           )}
-          {page === "成绩趋势" && <GradeTrend data={data} user={user} />}
+          {page === "成绩趋势" && <GradeTrend data={data} user={user} revision={rev} />}
           {page === "系统首页" && (
             <>
               <div className="summary">
@@ -484,7 +522,7 @@ function App() {
           {page === "我的成绩" && user.role === 2 && (
             <>
               <h2>历次成绩记录</h2>
-              <GradeTrend data={data} user={user} />
+              <GradeTrend data={data} user={user} revision={rev} />
             </>
           )}
           {studentTable && page !== "我的成绩" && (
@@ -494,19 +532,19 @@ function App() {
                 <div className="summary">
                   <div>
                     <small>当前筛选学生</small>
-                    <strong>{rows.length}</strong>
+                    <strong>{matched.length}</strong>
                   </div>
                   <div>
                     <small>已录入</small>
                     <strong>
-                      {rows.filter((s) => score(s) !== null).length}
+                      {matched.length - missing.length}
                     </strong>
                   </div>
                   <div>
-                    <small>未录入</small>
-                    <strong>
-                      {rows.filter((s) => score(s) === null).length}
-                    </strong>
+                    {page === "成绩管理" ? <button className="missing-filter" aria-pressed={missingOnly}
+                      onClick={() => { setMissingOnly(!missingOnly); setIndex(1); }}>
+                      未录入 <strong>{missing.length}</strong>
+                    </button> : <><small>未录入</small><strong>{missing.length}</strong></>}
                   </div>
                   <div>
                     <small>当前科目</small>
@@ -533,7 +571,7 @@ function App() {
                     </tr>
                   </thead>
                   <tbody>
-                    {rows.slice((index - 1) * 10, index * 10).map((s) => (
+                    {rows.slice((tablePage - 1) * 10, tablePage * 10).map((s) => (
                       <tr key={s.id}>
                         <td>{s.id}</td>
                         <td>
@@ -593,12 +631,7 @@ function App() {
                             ) : user.role === 1 ? (
                               <button
                                 className="link"
-                                onClick={() =>
-                                  setDrawer({
-                                    op: "grade",
-                                    value: { id: s.id, score: score(s) ?? "", exam: "" },
-                                  })
-                                }
+                                onClick={() => openGrade(s)}
                               >
                                 录入 / 修改
                               </button>
@@ -620,7 +653,7 @@ function App() {
                 </table>
                 {!rows.length && (
                   <p className="empty">
-                    没有符合条件的学生。教师请联系管理员分配授课关系。
+                    {missingOnly ? "当前范围已无待补录学生。" : "没有符合条件的学生。"}
                   </p>
                 )}
                 <div className="pagination">
@@ -628,16 +661,16 @@ function App() {
                   <span>
                     <button
                       className="secondary"
-                      disabled={index === 1}
-                      onClick={() => setIndex(index - 1)}
+                      disabled={tablePage === 1}
+                      onClick={() => setIndex(tablePage - 1)}
                     >
                       上一页
                     </button>{" "}
-                    {index}{" "}
+                    {tablePage}{" "}
                     <button
                       className="secondary"
-                      disabled={index * 10 >= rows.length}
-                      onClick={() => setIndex(index + 1)}
+                      disabled={tablePage * 10 >= rows.length}
+                      onClick={() => setIndex(tablePage + 1)}
                     >
                       下一页
                     </button>
@@ -930,6 +963,7 @@ function App() {
             <button
               className="close secondary"
               aria-label="关闭"
+              disabled={busy}
               onClick={() => setDrawer(null)}
             >
               ×
@@ -985,16 +1019,20 @@ function App() {
               <pre>{drawer.value}</pre>
             ) : drawer.op === "csv" ? (
               <>
-                <p>共 {drawer.value.rows?.length || 0} 条记录</p>
-                <pre>
-                  {JSON.stringify(
-                    drawer.value.errors?.length
-                      ? drawer.value.errors
-                      : drawer.value.rows,
-                    null,
-                    2,
-                  )}
-                </pre>
+                <p>共 {drawer.value.preview.length} 行，{drawer.value.errors.length} 项问题</p>
+                <label className="check"><input type="checkbox" checked={drawer.value.overwrite} disabled={busy}
+                  onChange={e => void previewCsv(drawer.value.text, drawer.value.classId, e.target.checked)} />
+                  允许更正已有的最近一次成绩
+                </label>
+                <div className="csv-table"><table><thead><tr>
+                  {["文件行号", "学号", "姓名", "科目", "原成绩", "导入成绩", "核对结果"].map(label => <th key={label}>{label}</th>)}
+                </tr></thead><tbody>
+                  {drawer.value.preview.map((row: { line: number; id: string; name?: string; course?: string; original: number | null; raw?: string; error?: string }) =>
+                    <tr key={row.line}><td>{row.line}</td><td>{row.id}</td><td>{row.name || "—"}</td><td>{row.course || "—"}</td>
+                      <td>{row.original ?? "—"}</td><td>{row.raw}</td>
+                      <td>{row.error || (row.original === null ? "新增" : "更正已有成绩")}</td></tr>)}
+                </tbody></table></div>
+                {!drawer.value.preview.length && <p>没有成绩记录</p>}
                 {!drawer.value.errors?.length && (
                   <button
                     disabled={busy}
@@ -1016,6 +1054,9 @@ function App() {
                   </button>
                 )}
               </>
+            ) : drawer.op === "grade" ? (
+              data.students.some(s => s.id === drawer.value.id) ? <GradeEntry key={drawer.value.id + ":" + rev} student={data.students.find(s => s.id === drawer.value.id)!}
+                choices={rows} onSelect={openGrade} course={user.course} revision={rev} initialExam={drawer.value.exam} busy={busy} onSave={saveGrade} /> : <p>学生档案已更新，请重新选择学生。</p>
             ) : (
               <form
                 onSubmit={async (e) => {

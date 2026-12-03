@@ -35,6 +35,21 @@ static void addClassRanking(cJSON *data) {
 static const char* mutate(const char*op,cJSON*p){
  if(!strcmp(op,"password")){const char*old=str(p,"oldPassword"),*pass=str(p,"password");if(!verifyPassword(old,currentUser.password))return "当前密码错误";if(strlen(pass)<6||strlen(pass)>19||!strcmp(pass,"admin"))return "密码须为6–19字节，不能使用默认密码";int i=actor(currentUser.username);hashPassword(pass,users[i].password);auditEvent("password-change",currentUser.username);return saveAll()?NULL:"保存失败，已回滚";}
  if(!strcmp(op,"grade")){int i=findStudentIndex(str(p,"id"));cJSON*v=cJSON_GetObjectItem(p,"score");if(currentUser.type!=TEACHER||i<0||!hasTeacherAccess(&students[i]))return "无权操作";if(!cJSON_IsNumber(v)||!isfinite(v->valuedouble)||v->valuedouble<0||v->valuedouble>100)return "成绩必须为0–100";Student*s=&students[i];int k=courseIndex(s,currentUser.teachCourse);
+ const char *mode = str(p, "mode");
+ if (*mode && strcmp(mode, "new") && strcmp(mode, "correct")) return "录入方式无效";
+ if (!strcmp(mode, "correct")) {
+     if (k < 0 || num(p, "record") < 0) return "没有可更正的成绩";
+     double original = cJSON_GetNumberValue(cJSON_GetObjectItem(p, "original"));
+     if (!isfinite(original)) return "原成绩无效";
+     int current = cJSON_IsTrue(cJSON_GetObjectItem(p, "current"));
+     char detail[256];
+     snprintf(detail, sizeof(detail), "student=%s course=%s before=%.9g after=%.9g target=%d current=%d",
+         s->stuNum, currentUser.teachCourse, original, (float)v->valuedouble, num(p, "record"), current);
+     if (current) s->courses[k].score = (float)v->valuedouble;
+     auditEvent("score-correction", detail);
+     return saveAll()?NULL:"保存失败，已回滚";
+ }
+ if (!strcmp(mode, "new") && !*str(p, "exam")) return "请输入考试名称";
  char before[32] = "NA";
  if (k >= 0) snprintf(before, sizeof(before), "%.9g", s->courses[k].score);
  const char *exam = str(p, "exam");
