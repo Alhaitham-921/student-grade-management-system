@@ -514,3 +514,32 @@ main:has(.summary) .table td {
 .drawer:has(.csv-table) { width: min(790px, 100%); }
 .csv-table { overflow-x: auto; margin: 1rem 0; }
 .csv-table th, .csv-table td { white-space: nowrap; }
+
+.exam-radar { max-width: 1040px; }
+.exam-radar details { margin-bottom: 1.4rem; }
+.exam-radar summary { cursor: pointer; color: #244a73; font-weight: 600; }
+.exam-radar details form { margin-top: 1rem; }
+.round-picker { display: flex; gap: .8rem; align-items: center; margin: 0 0 1rem; }
+.radar-layout { display: grid; grid-template-columns: minmax(0, 3fr) minmax(12rem, 2fr); align-items: center; gap: 1.25rem; }
+.radar-layout svg { width: 100%; color: #233957; }
+.radar-layout text { fill: currentColor; font-size: 12px; }
+.radar-grid { fill: none; stroke: #c2cedc; }
+.radar-shape polygon { fill: #6760ca30; stroke: #5a50b8; stroke-width: 2.5; }
+.radar-shape line { stroke: #5a50b8; stroke-width: 2.5; }
+.radar-shape circle { fill: #4d42a1; stroke: white; stroke-width: 1; }
+.radar-values { margin: 0; }
+.radar-values > div { display: grid; grid-template-columns: 1fr auto; gap: .3rem; padding: .45rem 0; }
+.radar-values dd { margin: 0; font-variant-numeric: tabular-nums; }
+.score-track { grid-column: 1 / -1; background: #edf0f7; height: 5px; border-radius: 4px; overflow: hidden; }
+.score-track i { display: block; height: 100%; background: #655cb4; }
+@media (max-width: 720px) { .radar-layout { grid-template-columns: minmax(0, 1fr); } }
+@media (prefers-reduced-motion: no-preference) {
+  .radar-shape { transform-box: view-box; transform-origin: 50% 48%; animation: radar-reveal .5s ease-out both; }
+  .score-track i { transform-origin: left; animation: score-reveal .5s ease-out both; }
+  .grade-trend polyline { stroke-dasharray: 1; animation: trend-draw .6s ease-out both; }
+  .grade-trend circle { animation: point-reveal .45s ease-out both; transition: r .16s; }
+}
+@keyframes radar-reveal { from { transform: scale(.1); opacity: .1; } to { transform: scale(1); opacity: 1; } }
+@keyframes score-reveal { from { transform: scaleX(0); } to { transform: scaleX(1); } }
+@keyframes trend-draw { from { stroke-dashoffset: 1; } to { stroke-dashoffset: 0; } }
+@keyframes point-reveal { from { opacity: 0; } to { opacity: 1; } }

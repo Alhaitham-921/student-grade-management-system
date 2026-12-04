@@ -16,9 +16,9 @@ export function gradeHistory(log, current, course) {
       continue;
     }
     if (!["score", "exam-score", "score-correction"].includes(action)) continue;
-    const match = /^student=(\d+) course=(.*?) before=(\S+) after=(\S+)(?: exam=(.*)| target=(latest|\d+) current=([01]))?$/.exec(detail);
+    const match = /^student=(\d+) course=(.*?) before=(\S+) after=(\S+)(?: round=(\d+))?(?: exam=(.*)| target=(latest|\d+) current=([01]))?$/.exec(detail);
     if (!match) continue;
-    const [, id, subject, before, after, exam, target, isCurrent] = match;
+    const [, id, subject, before, after, roundId, exam, target, isCurrent] = match;
     const records = histories.get(id);
     if (!records || subject !== course || !Number.isFinite(Number(after))) continue;
     const score = Math.fround(Number(after));
@@ -33,7 +33,7 @@ export function gradeHistory(log, current, course) {
       const original = target === "latest" ? records.at(-1) : records.find(r => r.record === Number(target));
       if (original) original.score = score;
     } else {
-      records.push({ record: index + 1, time, score, exam });
+      records.push({ record: index + 1, time, score, exam, roundId: roundId ? Number(roundId) : undefined });
     }
     if ((action === "exam-score" || isCurrent === "1") && before !== after) paired.set(id, signature);
   }

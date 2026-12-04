@@ -151,9 +151,37 @@ app.post("/api/logout", (req, res) =>
 app.use("/api", (req, res, next) =>
   req.session.user ? next() : res.status(401).json({ error: "请先登录" }),
 );
+function examRounds(log) {
+  const rounds = [];
+  for (const [index, line] of log.split("\n").entries()) {
+    const [, , action, detail] = line.split("\t");
+    if (action === "users-clear") rounds.length = 0;
+    if (action === "exam-round") rounds.push({ ...JSON.parse(detail), id: index + 1 });
+  }
+  return rounds.sort((a, b) => b.date.localeCompare(a.date) || b.id - a.id);
+}
+function courseHistory(log, students, course) {
+  const current = new Map();
+  for (const student of students) {
+    const grade = student.grades.find(g => g.course === course);
+    if (grade) current.set(student.id, Math.fround(grade.score));
+  }
+  return gradeHistory(log, current, course);
+}
 app.get("/api/snapshot", async (req, res, next) => {
   try {
-    res.json(await rpc("snapshot", req.session.user.username));
+    const user = req.session.user;
+    const result = await rpc("snapshot", user.username);
+    if (result.data) {
+      const log = await readCommittedAudit();
+      result.data.rounds = examRounds(log);
+      if (user.role === 1 && result.data.rounds.length) {
+        const histories = courseHistory(log, result.data.students, user.course);
+        for (const student of result.data.students)
+          student.roundScores = Object.fromEntries((histories.get(student.id) ?? []).filter(r => r.roundId).map(r => [r.roundId, r.score]));
+      }
+    }
+    res.json(result);
   } catch (e) {
     next(e);
   }
@@ -161,12 +189,39 @@ app.get("/api/snapshot", async (req, res, next) => {
 app.post("/api/action/:op", async (req, res, next) => {
   try {
     if (
-      !["student", "teacher", "class", "grade", "password", "seed"].includes(
+      !["student", "teacher", "class", "grade", "password", "seed", "exam-round"].includes(
         req.params.op,
       )
     )
       return res.status(404).json({ error: "操作不存在" });
     let params = req.body.params;
+    const user = req.session.user;
+    if (req.params.op === "exam-round") {
+      if (user.role !== 0) return res.status(403).json({ error: "仅管理员可创建统一考核" });
+      const { date, type } = params ?? {};
+      if (!["周测", "月考", "期中考", "期末考"].includes(type) || !/^\d{4}-\d{2}-\d{2}$/.test(date) ||
+          !Number.isFinite(Date.parse(date)) || new Date(date).toISOString().slice(0, 10) !== date)
+        return res.status(422).json({ error: "请选择有效的考试日期和类型" });
+      const snapshot = await rpc("snapshot", user.username);
+      if (snapshot.error) return res.status(403).json(snapshot);
+      const courses = [...new Set(snapshot.data.users.filter(u => u.role === 1).map(u => u.course))].sort();
+      if (!courses.length) return res.status(422).json({ error: "请先设置任课教师及科目" });
+      if (examRounds(await readCommittedAudit()).some(r => r.date === date && r.type === type))
+        return res.status(409).json({ error: "该日期已有同类型考核" });
+      params = { date, type, courses };
+    }
+    if (req.params.op === "grade" && params?.roundId !== undefined) {
+      if (user.role !== 1 || params.mode !== "new") return res.status(403).json({ error: "录入方式无效" });
+      const snapshot = await rpc("snapshot", user.username);
+      const student = snapshot.data?.students.find(s => s.id === params.id);
+      if (!student) return res.status(403).json({ error: "无权录入该学生成绩" });
+      const log = await readCommittedAudit();
+      const round = examRounds(log).find(r => r.id === params.roundId && r.courses.includes(user.course));
+      if (!round) return res.status(422).json({ error: "考核轮次或科目无效" });
+      const records = courseHistory(log, [student], user.course).get(student.id) ?? [];
+      if (records.some(r => r.roundId === round.id)) return res.status(409).json({ error: "本轮已录入，请选择更正已有成绩" });
+      params = { ...params, exam: round.date + " " + round.type };
+    }
     if (req.params.op === "grade" && params?.mode === "correct") {
       const user = req.session.user;
       if (user.role !== 1) return res.status(403).json({ error: "仅任课教师可更正成绩" });
@@ -436,6 +491,34 @@ async function readCommittedAudit() {
   return readFile(path.join(directory, generation, "audit.dat"), "utf8");
 }
 
+app.get("/api/exam-radar", async (req, res, next) => {
+  try {
+    const snapshot = await rpc("snapshot", req.session.user.username);
+    const student = snapshot.data?.students.find(s => s.id === req.query.id);
+    if (!student) return res.status(403).json({ error: "无权查看该学生的考核" });
+    const log = await readCommittedAudit();
+    const rounds = examRounds(log).map(r => ({ ...r, scores: Object.fromEntries(r.courses.map(c => [c, null])) }));
+    // Older named exams have no shared identifier. Show a separately labelled
+    // historical view only when the name and recording day agree.
+    const legacy = new Map();
+    for (const { course } of student.grades) {
+      const records = courseHistory(log, [student], course).get(student.id);
+      for (const item of records) {
+        if (item.roundId) {
+          const round = rounds.find(r => r.id === item.roundId);
+          if (round) round.scores[course] = item.score;
+        } else if (item.exam) {
+          const date = item.time.slice(0, 10);
+          const key = JSON.stringify([date, item.exam]);
+          if (!legacy.has(key)) legacy.set(key, { id: key, date, type: item.exam, scores: Object.create(null), legacy: true });
+          const scores = legacy.get(key).scores;
+          scores[course] = Object.hasOwn(scores, course) ? null : item.score;
+        }
+      }
+    }
+    res.json({ data: [...rounds, ...[...legacy.values()].reverse().sort((a,b) => b.date.localeCompare(a.date))], revision: snapshot.revision });
+  } catch (error) { next(error); }
+});
 app.get("/api/grade-trend", async (req, res, next) => {
   try {
     const { scope, id, course } = req.query;

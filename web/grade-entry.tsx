@@ -1,15 +1,15 @@
 import { useEffect, useState } from "react";
-import type { Student } from "./types";
+import type { Student, ExamRound } from "./types";
 
-interface ExamRecord { record: number; time: string; exam?: string; score: number }
-export interface GradeInput { id: string; score: number; mode: string; exam?: string; record?: number }
+interface ExamRecord { roundId?: number; record: number; time: string; exam?: string; score: number }
+export interface GradeInput { roundId?: number; id: string; score: number; mode: string; exam?: string; record?: number }
 
-export function GradeEntry({ student, choices, onSelect, course, revision, initialExam, busy, onSave }: {
-  choices: Student[]; onSelect: (student: Student, exam?: string) => void;
+export function GradeEntry({ round, student, choices, onSelect, course, revision, initialExam, busy, onSave }: {
+  round?: ExamRound; choices: Student[]; onSelect: (student: Student, exam?: string) => void;
   student: Student; course: string; revision: number; initialExam: string; busy: boolean;
   onSave: (input: GradeInput, next: boolean) => Promise<void>;
 }) {
-  const existing = student.grades.some(grade => grade.course === course);
+  const existing = round ? student.roundScores?.[round.id] !== undefined : student.grades.some(grade => grade.course === course);
   const [mode, setMode] = useState(existing ? "correct" : "new");
   const [exam, setExam] = useState(initialExam);
   const [score, setScore] = useState("");
@@ -23,7 +23,7 @@ export function GradeEntry({ student, choices, onSelect, course, revision, initi
     fetch("/api/grade-trend?" + query, { signal: controller.signal }).then(async response => {
       const result = await response.json();
       if (result.error || result.revision !== revision) throw Error(result.error || "数据已更新，请关闭表单并刷新");
-      const records: ExamRecord[] = result.data;
+      const records: ExamRecord[] = round ? result.data.filter((r: ExamRecord) => r.roundId === round.id) : result.data;
       const last = records.at(-1);
       if (!last) throw Error("没有可更正的考试");
       setHistory(records);
@@ -31,12 +31,12 @@ export function GradeEntry({ student, choices, onSelect, course, revision, initi
       setScore(String(last.score));
     }).catch(e => { if (!controller.signal.aborted) setError(String(e)); });
     return () => controller.abort();
-  }, [student.id, course, revision, mode]);
+  }, [student.id, course, revision, mode, round]);
   return <form onSubmit={event => {
     event.preventDefault();
     const button = (event.nativeEvent as SubmitEvent).submitter as HTMLButtonElement;
     const input = { id: student.id, score: Number(score), mode,
-      ...(mode === "new" ? { exam: exam.trim() } : { record }) };
+      ...(mode === "new" ? (round ? { roundId: round.id } : { exam: exam.trim() }) : { record }) };
     void onSave(input, button?.value === "next");
   }}>
     <label>学生<select aria-label="学生" value={student.id} onChange={e => {
@@ -47,10 +47,11 @@ export function GradeEntry({ student, choices, onSelect, course, revision, initi
     <label>录入方式<select value={mode} onChange={event => {
       setMode(event.target.value); setScore(""); setRecord(undefined); setError("");
     }}>
-      <option value="new">录入新考试</option>
+      {(!round || !existing) && <option value="new">录入新考试</option>}
       {existing && <option value="correct">更正已有成绩</option>}
     </select></label>
-    {mode === "new" ? <label>考试名称<input required value={exam} onChange={e => setExam(e.target.value)} /></label> :
+    {round && <p>{round.date} · {round.type}</p>}
+    {mode === "new" ? !round && <label>考试名称<input required value={exam} onChange={e => setExam(e.target.value)} /></label> :
       <label>选择考试<select value={record ?? ""} onChange={event => {
         const selected = history.find(item => item.record === Number(event.target.value));
         if (selected) { setRecord(selected.record); setScore(String(selected.score)); }
@@ -62,7 +63,7 @@ export function GradeEntry({ student, choices, onSelect, course, revision, initi
     <label>成绩（0–100）<input required type="number" min="0" max="100" step="any"
       value={score} onChange={event => setScore(event.target.value)} /></label>
     {error && <p role="alert">{error}</p>}
-    <fieldset className="grade-buttons" disabled={busy || (mode === "correct" ? record === undefined : !exam.trim())}>
+    <fieldset className="grade-buttons" disabled={busy || (mode === "correct" ? record === undefined : !round && !exam.trim())}>
       <button>保存</button>
       {mode === "new" && <button value="next" className="secondary">保存并录入下一位</button>}
     </fieldset>

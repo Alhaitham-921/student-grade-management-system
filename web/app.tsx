@@ -1,3 +1,4 @@
+import { ExamRadar } from "./exam-radar";
 import { GradeEntry, type GradeInput } from "./grade-entry";
 import { BookIcon, Status, MyScores } from "./components";
 import { ClassRanking } from "./class-ranking";
@@ -39,6 +40,7 @@ function App() {
     [query, setQuery] = useState(""),
     [cls, setCls] = useState(""),
     [course, setCourse] = useState(""),
+    [roundId, setRoundId] = useState(0),
     [missingOnly, setMissingOnly] = useState(false),
     [index, setIndex] = useState(1),
     [drawer, setDrawer] = useState<{ op: string; value: any } | null>(null),
@@ -53,13 +55,13 @@ function App() {
           "班级管理",
           "成绩查询",
           "统计分析",
-          "成绩趋势",
+          "成绩趋势", "考核雷达图",
           "系统管理",
           "账号设置",
         ]
       : user?.role === 1
-        ? ["成绩管理", "班级统计", "成绩排名", "成绩趋势", "授权学生", "账号设置"]
-        : ["我的成绩", "成绩趋势", "我的班级", "账号设置"];
+        ? ["成绩管理", "班级统计", "成绩排名", "成绩趋势", "考核雷达图", "授权学生", "账号设置"]
+        : ["我的成绩", "成绩趋势", "考核雷达图", "我的班级", "账号设置"];
   async function refresh() {
     try {
       const r = await api<Snapshot>("snapshot");
@@ -121,7 +123,8 @@ function App() {
       (!cls || String(s.classId) === cls) &&
       (!query || s.id.includes(query) || s.name.includes(query));
   const matched = data.students.filter(matchesFilter);
-  const score = (s: Student) =>
+  const round = page === "成绩管理" ? data.rounds?.find(r => r.id === roundId && r.courses.includes(selectedCourse ?? "")) : undefined;
+  const score = (s: Student) => round ? s.roundScores?.[round.id] ?? null :
     s.grades.find((g) => g.course === selectedCourse)?.score ?? null;
   const missing = matched.filter(s => score(s) === null);
   const rows = missingOnly && page === "成绩管理" ? missing : matched;
@@ -143,7 +146,7 @@ function App() {
       if (advance) {
         const pending = latest.data.students.filter(s => matchesFilter(s) &&
           !latest.data.classes.find(c => c.id === s.classId)?.inactive &&
-          !s.grades.some(g => g.course === selectedCourse));
+          (round ? s.roundScores?.[round.id] === undefined : !s.grades.some(g => g.course === selectedCourse)));
         const position = latest.data.students.findIndex(s => s.id === input.id);
         const next = latest.data.students.slice(position + 1).find(s => pending.includes(s)) ?? pending[0];
         if (next) openGrade(next, input.exam);
@@ -335,6 +338,7 @@ function App() {
               setCls("");
               setQuery("");
               setIndex(1);
+              setRoundId(0);
               setUser(null);
               setData({ students: [], classes: [], users: [] });
             }}
@@ -415,7 +419,7 @@ function App() {
                   <button disabled={!rows.length} onClick={() => openGrade(missing[0] ?? rows[0])}>
                     录入成绩
                   </button>
-                  <label className="fileButton">
+                  {!round && <label className="fileButton">
                     导入 CSV
                     <input
                       type="file"
@@ -434,7 +438,7 @@ function App() {
                         e.target.value = "";
                       }}
                     />
-                  </label>
+                  </label>}
                 </>
               )}
               {["成绩查询", "成绩管理"].includes(page) && (
@@ -478,6 +482,8 @@ function App() {
               {note}
             </div>
           )}
+          {page === "考核雷达图" && <ExamRadar data={data} user={user} revision={rev} busy={busy}
+            createRound={params => action("exam-round", params)} />}
           {page === "成绩趋势" && <GradeTrend data={data} user={user} revision={rev} />}
           {page === "系统首页" && (
             <>
@@ -527,6 +533,12 @@ function App() {
           )}
           {studentTable && page !== "我的成绩" && (
             <>
+              {page === "成绩管理" && <label className="round-picker">考核轮次
+                <select aria-label="考核轮次" value={round?.id ?? 0} onChange={e => { setRoundId(Number(e.target.value)); setIndex(1); }}>
+                  <option value={0}>日常成绩 / 独立考试</option>
+                  {data.rounds?.filter(r => r.courses.includes(user.course)).map(r =>
+                    <option key={r.id} value={r.id}>{r.date} · {r.type}</option>)}
+                </select></label>}
               {user.role !== 2 && filter}
               {user.role === 1 && (
                 <div className="summary">
@@ -1056,7 +1068,7 @@ function App() {
               </>
             ) : drawer.op === "grade" ? (
               data.students.some(s => s.id === drawer.value.id) ? <GradeEntry key={drawer.value.id + ":" + rev} student={data.students.find(s => s.id === drawer.value.id)!}
-                choices={rows} onSelect={openGrade} course={user.course} revision={rev} initialExam={drawer.value.exam} busy={busy} onSave={saveGrade} /> : <p>学生档案已更新，请重新选择学生。</p>
+                round={round} choices={rows} onSelect={openGrade} course={user.course} revision={rev} initialExam={drawer.value.exam} busy={busy} onSave={saveGrade} /> : <p>学生档案已更新，请重新选择学生。</p>
             ) : (
               <form
                 onSubmit={async (e) => {

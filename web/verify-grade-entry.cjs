@@ -121,6 +121,74 @@ async function main() {
     const audit = (await api("audit")).data;
     assert.match(audit, /score-correction\tstudent=001 course=数学 before=0 after=86/);
     assert.match(audit, /score-correction\tstudent=001 course=数学 before=90 after=95/);
+    await api("snapshot");
+    for (const [id, course] of [["T0002","语文"],["T0003","英语"]])
+      await action("teacher", { id, name: "测试教师", course, password: "Teacher123" });
+    await action("student", { id: "001", name: "张三", classId: 0, teachers: ["T0001","T0002","T0003"] });
+    for (const type of ["周测","月考","期中考","期末考"])
+      await action("exam-round", { date: "2026-12-04", type });
+    const rounds = (await api("snapshot")).data.rounds;
+    const weekly = rounds.find(r => r.type === "周测");
+    assert.deepEqual(new Set(weekly.courses), new Set(["数学","语文","英语"]));
+    await page.reload();
+    await page.getByLabel("考核轮次", { exact: true }).selectOption(String(weekly.id));
+    await missing(2).waitFor();
+    await openFirst();
+    await score.fill("0");
+    await form.getByRole("button", { name: "保存", exact: true }).click();
+    await form.waitFor({ state: "hidden" });
+    await missing(1).waitFor();
+    async function signedIn(username, password) {
+      const context = await browser.newContext({ baseURL });
+      const request = context.request;
+      const session = await (await request.get("/api/session")).json();
+      const login = await (await request.post("/api/login", { headers: { "x-csrf-token": session.csrf }, data: { username, password } })).json();
+      assert(login.data);
+      return { context, request, csrf: login.csrf };
+    }
+    const language = await signedIn("T0002", "Teacher123");
+    const submit = async (client, params) => {
+      const snapshot = await (await client.request.get("/api/snapshot")).json();
+      return client.request.post("/api/action/grade", { headers: { "x-csrf-token": client.csrf },
+        data: { revision: snapshot.revision, params } });
+    };
+    const entry = { id: "001", roundId: weekly.id, mode: "new", score: 81 };
+    assert.equal((await submit(language, entry)).status(), 200);
+    assert.equal((await submit(language, entry)).status(), 409);
+    assert.equal((await language.request.get("/api/exam-radar?id=002")).status(), 403);
+    const pupil = await signedIn("001", "001");
+    assert.equal((await pupil.request.get("/api/exam-radar?id=002")).status(), 403);
+    const pupilPage = await pupil.context.newPage();
+    await pupilPage.goto("/");
+    for (const viewer of [page, pupilPage]) {
+      await viewer.getByRole("button", { name: "考核雷达图", exact: true }).click();
+      await viewer.getByLabel("查看考核轮次").selectOption(String(weekly.id));
+      await viewer.getByRole("img", { name: /本轮各科成绩雷达图/ }).waitFor();
+      assert.deepEqual((await viewer.locator(".radar-values dd").allTextContents()).sort(), ["0 分","81 分","未录入"].sort());
+      assert.equal(await viewer.locator(".radar-shape circle").count(), 2);
+      await viewer.emulateMedia({ reducedMotion: "reduce" });
+      assert.equal(await viewer.locator(".radar-shape").evaluate(el => getComputedStyle(el).animationName), "none");
+      await viewer.getByLabel("查看考核轮次").selectOption(String(rounds.find(r => r.type === "月考").id));
+      assert.equal(await viewer.locator(".radar-shape circle").count(), 0);
+    }
+    const english = await signedIn("T0003", "Teacher123");
+    assert.equal((await submit(english, { ...entry, score: 98 })).status(), 200);
+    const languageHistory = await (await language.request.get("/api/grade-trend", {
+      params: { scope: "student", id: "001", course: "语文" },
+    })).json();
+    const original = languageHistory.data.find(item => item.roundId === weekly.id);
+    assert.equal((await submit(language, { id: "001", mode: "correct", record: original.record, score: 85 })).status(), 200);
+    await pupilPage.setViewportSize({ width: 390, height: 844 });
+    await pupilPage.emulateMedia({ reducedMotion: "no-preference" });
+    await pupilPage.reload();
+    await pupilPage.getByRole("button", { name: "打开导航" }).click();
+    await pupilPage.getByRole("button", { name: "考核雷达图", exact: true }).click();
+    await pupilPage.getByLabel("查看考核轮次").selectOption(String(weekly.id));
+    await pupilPage.locator(".radar-shape polygon").waitFor();
+    assert.equal(await pupilPage.locator(".radar-shape").evaluate(el => getComputedStyle(el).animationName), "radar-reveal");
+    assert.deepEqual((await pupilPage.locator(".radar-values dd").allTextContents()).sort(), ["0 分","85 分","98 分"].sort());
+    await pupilPage.screenshot({ path: path.join(data, "mobile-radar.png"), fullPage: true, animations: "disabled" });
+    console.log("PASS: shared rounds, independent subjects, duplicate protection, zero and missing scores, teacher/student radar, reduced motion, scope isolation");
     console.log("PASS: zero score, next student, reload, historical correction, CSV preview and overwrite, audit");
   } finally {
     await browser?.close();

@@ -10,7 +10,9 @@ export interface Grade {
   course: string;
   score: number;
 }
+export interface ExamRound { id: number; date: string; type: string; courses: string[] }
 export interface Student {
+  roundScores?: Record<number, number>;
   id: string;
   name: string;
   classId: number;
@@ -23,6 +25,7 @@ export interface ClassRecord {
   inactive: boolean;
 }
 export interface Snapshot {
+  rounds?: ExamRound[];
   students: Student[];
   classes: ClassRecord[];
   users: User[];

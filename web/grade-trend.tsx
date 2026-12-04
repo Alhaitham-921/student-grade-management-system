@@ -92,7 +92,7 @@ export function GradeTrend({ data, user, revision }: { data: Snapshot; user: Use
                 <text x="36" y={y(tick)} textAnchor="end" dominantBaseline="middle">{tick}</text>
               </g>
             ))}
-            <polyline points={points.map((item, index) => `${x(index)},${y(item.score)}`).join(" ")} />
+            <polyline pathLength="1" points={points.map((item, index) => `${x(index)},${y(item.score)}`).join(" ")} />
             {points.map((item, index) => (
               <circle key={index} cx={x(index)} cy={y(item.score)} r={item === point ? 6 : 3}
                 onPointerEnter={() => setActive(index)}>

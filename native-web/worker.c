@@ -59,10 +59,22 @@ static const char* mutate(const char*op,cJSON*p){
  snprintf(detail, sizeof(detail), "student=%s course=%s before=%s after=%.9g%s%s",
      s->stuNum, currentUser.teachCourse, before, s->courses[k].score,
      *exam ? " exam=" : "", exam);
+ if (num(p, "roundId") > 0) {
+     snprintf(detail, sizeof(detail), "student=%s course=%s before=%s after=%.9g round=%d exam=%s",
+         s->stuNum, currentUser.teachCourse, before, s->courses[k].score, num(p, "roundId"), exam);
+ }
  if (*exam) auditEvent("exam-score", detail);
  return saveAll()?NULL:"保存失败，已回滚";}
  if(!strcmp(op,"batch"))return extended(op,p);
  if(currentUser.type!=ADMIN)return "无权操作";
+ if (!strcmp(op, "exam-round")) {
+     char *detail = cJSON_PrintUnformatted(p);
+     if (!detail) return "创建考试失败";
+     if (strlen(detail) >= 1900) { free(detail); return "科目清单过长"; }
+     auditEvent("exam-round", detail);
+     free(detail);
+     return saveAll() ? NULL : "保存失败，已回滚";
+ }
  if(!strcmp(op,"seed"))return seedDemoData(1)?NULL:"示例数据初始化失败或已执行";
  if(!strcmp(op,"class")){const char*n=str(p,"name");int c=num(p,"id");if(!*n||strlen(n)>=CLASS_NAME_LEN)return "班级名称无效";for(int i=0;i<classCount;i++)if(i!=c&&!strcmp(n,schoolClasses[i].name))return "班级重名";if(c<0){if(classCount>=MAX_CLASSES)return "班级容量已满";c=classCount++;memset(&schoolClasses[c],0,sizeof(SchoolClass));}if(c>=classCount)return "班级不存在";strcpy(schoolClasses[c].name,n);classInactive[c]=cJSON_IsTrue(cJSON_GetObjectItem(p,"inactive"));auditEvent("web-class",n);return saveAll()?NULL:"保存失败";}
  if(!strcmp(op,"teacher")){User u={0};const char*id=str(p,"id"),*name=str(p,"name"),*course=str(p,"course"),*pass=str(p,"password");if(strlen(id)>=20||strlen(course)>=30||!validTeacherId(id)||!validPersonName(name)||strlen(name)>=60||!*course||strspn(course," \t\r\n")==strlen(course)||strpbrk(course,"\r\n\t"))return "教师字段无效";int x=-1;for(int i=0;i<userCount;i++)if(!strcmp(users[i].username,id))x=i;if(x>=0){if(users[x].type!=TEACHER)return "账号冲突";char detail[256];snprintf(detail,sizeof(detail),"teacher=%s course-before=%s course-after=%s",id,users[x].teachCourse,course);strcpy(userDisplayNames[x],name);strcpy(users[x].teachCourse,course);auditEvent("web-teacher",detail);return saveAll()?NULL:"保存失败，已回滚";}if(strlen(pass)<6||strlen(pass)>19)return "密码须6–19字节";strcpy(u.username,id);strcpy(u.teachCourse,course);u.type=TEACHER;hashPassword(pass,u.password);return createTeacher(&u,name)==RESULT_OK?NULL:"创建失败";}
