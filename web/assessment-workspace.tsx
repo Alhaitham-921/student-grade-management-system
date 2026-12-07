@@ -157,8 +157,9 @@ function Distribution({ rows }: { rows: AssessmentRow[] }) {
   </div>;
 }
 
-export function AssessmentWorkspace({ data, user, revision, api, refresh, showRadar }: {
-  data: Snapshot; user: User; revision: number; api: Api; refresh: () => Promise<void>; showRadar: () => void;
+export function AssessmentWorkspace({ data, user, revision, api, refresh, showRadar, chart }: {
+  data: Snapshot; user: User; revision: number; api: Api; refresh: () => Promise<void>;
+  showRadar?: () => void; chart?: "distribution" | "averages";
 }) {
   const [index, setIndex] = useState<AssessmentIndex>({ exams: [], categories: [] });
   const [report, setReport] = useState<{ id: string; data: AssessmentDetail; revision: number }>();
@@ -210,12 +211,7 @@ export function AssessmentWorkspace({ data, user, revision, api, refresh, showRa
     } catch (e) { setError(String(e)); return false; } finally { setBusy(false); }
   }
   const exportParams = { id: id ?? "", classId: String(classId ?? "") };
-  return <>
-    {user.role !== 2 && <Setup data={data} user={user} categories={index.categories} busy={busy} change={change} />}
-    {error && <p className="error" role="alert">{error}</p>}
-    {notice && <p className="success" role="status">{notice}</p>}
-    <section className="panel">
-      <div className="filters">
+  const examFilters = <div className="filters">
         <label>学期<select aria-label="学期筛选" value={term} onChange={e => setTerm(e.target.value)}>
           <option value="">全部学期</option>{terms.map(t => <option key={t}>{t}</option>)}</select></label>
         <label>分类<select aria-label="分类筛选" value={category} onChange={e => setCategory(e.target.value)}>
@@ -223,7 +219,44 @@ export function AssessmentWorkspace({ data, user, revision, api, refresh, showRa
         <label>考试<select aria-label="选择考试" value={id ?? ""} onChange={e => setSelection(e.target.value)}>
           {exams.length ? exams.map(e => <option key={e.id} value={e.id}>{e.date} · {e.title}</option>) : <option value="">暂无考试</option>}
         </select></label>
-      </div>
+      </div>;
+  const classCourseFilters = <>
+    <label>考试时班级<select aria-label="考试时班级" value={classId ?? ""} onChange={e => setClass(Number(e.target.value))}>
+      {classes.map(c => <option key={c.id} value={c.id}>{c.name}</option>)}</select></label>
+    {user.role === 0 && <label>科目<select aria-label="统计科目" value={course} onChange={e => setCourse(e.target.value)}>
+      {exam?.courses.map(c => <option key={c}>{c}</option>)}</select></label>}
+  </>;
+  if (chart) {
+    const averages = reportData?.summaries.filter(r => r.classId === classId && r.course === course) ?? [];
+    return <>
+      {error && <p className="error" role="alert">{error}</p>}
+      {examFilters}
+      {reportData && <div className="filters">{classCourseFilters}</div>}
+      {exam && !reportData && !error && <p role="status">正在读取考试成绩…</p>}
+      {reportData && (chart === "distribution" ? (
+        rows.length ? <>
+          <Distribution key={id + ":" + classId + ":" + course} rows={rows} />
+          <p>缺考、缓考和未录入不计入参评人数与及格率。</p>
+        </> : <p>当前班级与科目暂无成绩记录。</p>
+      ) : (
+        averages.length ? <>
+          <dl className="radar-values">
+            {averages.map(r => <div key={r.id}>
+              <dt>{r.date} · {r.title}</dt><dd>{r.average.toFixed(1)} 分 · {r.count} 人</dd>
+              <span className="score-track"><i style={{ width: r.average + "%" }} /></span>
+            </div>)}
+          </dl>
+          <p>按所选学期、科目与考试时班级比较已发布成绩。</p>
+        </> : <p>当前班级与科目暂无可比较的已发布考试。</p>
+      ))}
+    </>;
+  }
+  return <>
+    {user.role !== 2 && <Setup data={data} user={user} categories={index.categories} busy={busy} change={change} />}
+    {error && <p className="error" role="alert">{error}</p>}
+    {notice && <p className="success" role="status">{notice}</p>}
+    <section className="panel">
+      {examFilters}
       {user.role === 2 && exam && <div className="actions">
         <a href={endpoint("export", { term: term || exam.term })}>下载本学期成绩单</a>
         <button className="secondary" onClick={showRadar}>查看考核雷达图</button>
@@ -245,10 +278,7 @@ export function AssessmentWorkspace({ data, user, revision, api, refresh, showRa
       {user.role !== 2 && <section className="panel assessment-tools">
         <h2>班级成绩</h2>
         <div className="filters">
-          <label>考试时班级<select aria-label="考试时班级" value={classId ?? ""} onChange={e => setClass(Number(e.target.value))}>
-            {classes.map(c => <option key={c.id} value={c.id}>{c.name}</option>)}</select></label>
-          {user.role === 0 && <label>科目<select aria-label="统计科目" value={course} onChange={e => setCourse(e.target.value)}>
-            {exam.courses.map(c => <option key={c}>{c}</option>)}</select></label>}
+          {classCourseFilters}
           {classId !== undefined && <a href={endpoint("export", exportParams)}>导出本轮班级成绩</a>}
           {user.role === 1 && classId !== undefined && <a href={endpoint("export", { ...exportParams, template: "1" })}>下载本轮录入模板</a>}
         </div>
@@ -268,15 +298,6 @@ export function AssessmentWorkspace({ data, user, revision, api, refresh, showRa
               {exam.published && <ReviewForm exam={exam} row={r} user={user} busy={busy} change={change} />}
             </td></tr>)}</tbody></table></div>
       </section>
-      {user.role !== 2 && rows.length > 0 && <section className="panel assessment-charts" key={id + ":" + classId + ":" + course}>
-        <div><h2>分数分布</h2><Distribution rows={rows} />
-          <p>缺考、缓考和未录入不计入参评人数与及格率。</p></div>
-        <div><h2>同类考试均分</h2><dl className="radar-values">
-          {reportData.summaries.filter(r => r.classId === classId && r.course === course).map(r => <div key={r.id}>
-            <dt>{r.date} · {r.title}</dt><dd>{r.average.toFixed(1)} 分 · {r.count} 人</dd>
-            <span className="score-track"><i style={{width: r.average + "%"}} /></span>
-          </div>)}</dl><p>按所选学期、科目与考试时班级比较已发布成绩。</p></div>
-      </section>}
     </>}
   </>;
 }

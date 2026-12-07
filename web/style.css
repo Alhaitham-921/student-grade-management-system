@@ -284,6 +284,32 @@ tbody tr:nth-child(even) {
   border-radius: 6px;
   margin-bottom: 24px;
 }
+.grade-view-picker {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 10px;
+  padding-bottom: 16px;
+  margin-bottom: 20px;
+  border-bottom: 1px solid #e2e8f0;
+  font-weight: 600;
+}
+.grade-view-picker select {
+  max-width: 100%;
+  font-weight: 400;
+}
+.grade-query > .panel {
+  border: 0;
+  padding: 0;
+  margin-bottom: 16px;
+}
+.grade-query > :last-child {
+  margin-bottom: 0;
+}
+.grade-query > .assessment-distribution,
+.grade-query > .radar-values {
+  max-width: 40rem;
+}
 .form {
   max-width: 500px;
 }
@@ -554,10 +580,9 @@ main:has(.summary) .table td {
 .assessment-checks label, form .assessment-check { display: flex; align-items: center; gap: 6px; }
 .assessment-publish { margin-top: 16px; }
 .assessment-review p { white-space: normal; margin-block: 0 4px; overflow-wrap: anywhere; min-width: 10em; }
-.assessment-charts { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 26px; }
 .radar-shape .radar-comparison { fill: none; stroke: #167471; stroke-dasharray: 5 4; }
 .radar-shape .radar-comparison-dot { fill: #167471; }
 .compare-caption { color: #166a67; }
 .comparison-track i { background: #167471; }
 .exam-radar > button { margin-bottom: 16px; }
-@media (max-width: 720px) { .assessment-fields, .assessment-charts { grid-template-columns: minmax(0, 1fr); } }
+@media (max-width: 720px) { .assessment-fields { grid-template-columns: minmax(0, 1fr); } }

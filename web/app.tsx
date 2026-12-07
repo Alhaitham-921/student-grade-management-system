@@ -26,6 +26,17 @@ async function api<T>(url: string, body?: unknown): Promise<Result<T>> {
   return j;
 }
 const names = ["管理员", "教师", "学生"];
+const gradeViews = {
+  details: "成绩明细",
+  statistics: "统计分析",
+  trend: "成绩趋势",
+  radar: "考核雷达图",
+  ranking: "班级排名",
+  distribution: "考试分数分布",
+  averages: "同类考试均分",
+};
+type GradeView = keyof typeof gradeViews;
+
 function App() {
   const [user, setUser] = useState<User | null>(null),
     [ready, setReady] = useState(false),
@@ -36,6 +47,7 @@ function App() {
     }),
     [rev, setRev] = useState(0),
     [page, setPage] = useState(""),
+    [gradeView, setGradeView] = useState<GradeView>("details"),
     [error, setError] = useState(""),
     [note, setNote] = useState(""),
     [query, setQuery] = useState(""),
@@ -47,6 +59,7 @@ function App() {
     [drawer, setDrawer] = useState<{ op: string; value: any } | null>(null),
     [busy, setBusy] = useState(false),
     [menu, setMenu] = useState(false);
+  const gradePage = user?.role === 0 ? "成绩查询" : user?.role === 1 ? "成绩管理" : "我的成绩";
   const nav =
     user?.role === 0
       ? [
@@ -54,15 +67,14 @@ function App() {
           "学生管理",
           "教师管理",
           "班级管理",
-          "成绩查询",
-          "统计分析",
-          "成绩趋势", "考核雷达图", "考试管理",
+          gradePage,
+          "考试管理",
           "系统管理",
           "账号设置",
         ]
       : user?.role === 1
-        ? ["成绩管理", "班级统计", "成绩排名", "成绩趋势", "考核雷达图", "考试管理", "授权学生", "账号设置"]
-        : ["我的成绩", "成绩趋势", "考核雷达图", "考试成绩", "我的班级", "账号设置"];
+        ? [gradePage, "考试管理", "授权学生", "账号设置"]
+        : [gradePage, "考试成绩", "账号设置"];
   async function refresh() {
     try {
       const r = await api<Snapshot>("snapshot");
@@ -91,13 +103,12 @@ function App() {
           ? "账号设置"
           : user.role === 0
             ? "系统首页"
-            : user.role === 1
-              ? "成绩管理"
-              : "我的成绩",
+            : gradePage,
       );
+      setGradeView("details");
       if (!user.mustChangePassword) void refresh();
     }
-  }, [user]);
+  }, [user, gradePage]);
   async function action(op: string, params: any) {
     setBusy(true);
     setError("");
@@ -167,8 +178,9 @@ function App() {
     } catch (e) { setError(String(e)); }
     finally { setBusy(false); }
   }
-  function changePage(n: string) {
+  function changePage(n: string, view: GradeView = "details") {
     setPage(n);
+    setGradeView(view);
     setMissingOnly(false);
     setIndex(1);
     setQuery("");
@@ -292,14 +304,16 @@ function App() {
     </div>
   );
   const settings = page === "账号设置";
-  const stats = ["统计分析", "班级统计", "成绩排名"].includes(page);
+  const isGradePage = page === gradePage;
+  const showGradeDetails = isGradePage && gradeView === "details";
+  const stats = isGradePage && gradeView === "statistics";
+  const viewOptions: GradeView[] = user.role === 2
+    ? ["details", "trend", "radar", "ranking"]
+    : ["details", "statistics", "trend", "radar", "distribution", "averages"];
   const studentTable = [
     "学生管理",
-    "成绩查询",
-    "成绩管理",
     "授权学生",
-    "unused",
-  ].includes(page);
+  ].includes(page) || (showGradeDetails && user.role !== 2);
   return (
     <>
       <aside className={menu ? "open" : ""}>
@@ -415,7 +429,7 @@ function App() {
                   新增班级
                 </button>
               )}
-              {page === "成绩管理" && (
+              {page === "成绩管理" && showGradeDetails && (
                 <>
                   <button disabled={!rows.length} onClick={() => openGrade(missing[0] ?? rows[0])}>
                     录入成绩
@@ -442,7 +456,7 @@ function App() {
                   </label>}
                 </>
               )}
-              {["成绩查询", "成绩管理"].includes(page) && (
+              {showGradeDetails && user.role !== 2 && (
                 <button
                   className="secondary"
                   onClick={async () => {
@@ -483,11 +497,8 @@ function App() {
               {note}
             </div>
           )}
-          {page === "考核雷达图" && <ExamRadar data={data} user={user} revision={rev}
-            manage={() => changePage("考试管理")} />}
           {(page === "考试管理" || page === "考试成绩") && <AssessmentWorkspace data={data} user={user} revision={rev}
-            api={api} refresh={refresh} showRadar={() => changePage("考核雷达图")} />}
-          {page === "成绩趋势" && <GradeTrend data={data} user={user} revision={rev} />}
+            api={api} refresh={refresh} showRadar={() => changePage(gradePage, "radar")} />}
           {page === "系统首页" && (
             <>
               <div className="summary">
@@ -520,181 +531,6 @@ function App() {
               </div>
             </>
           )}
-          {page === "我的成绩" &&
-            rows.map((s) => (
-              <MyScores
-                key={s.id}
-                student={s}
-                className={className(s.classId)}
-              />
-            ))}
-          {page === "我的成绩" && user.role === 2 && (
-            <>
-              <h2>历次成绩记录</h2>
-              <GradeTrend data={data} user={user} revision={rev} />
-            </>
-          )}
-          {studentTable && page !== "我的成绩" && (
-            <>
-              {page === "成绩管理" && <label className="round-picker">考核轮次
-                <select aria-label="考核轮次" value={round?.id ?? 0} onChange={e => { setRoundId(Number(e.target.value)); setIndex(1); }}>
-                  <option value={0}>日常成绩 / 独立考试</option>
-                  {data.rounds?.filter(r => r.courses.includes(user.course)).map(r =>
-                    <option key={r.id} value={r.id}>{r.date} · {r.type}</option>)}
-                </select></label>}
-              {user.role !== 2 && filter}
-              {user.role === 1 && (
-                <div className="summary">
-                  <div>
-                    <small>当前筛选学生</small>
-                    <strong>{matched.length}</strong>
-                  </div>
-                  <div>
-                    <small>已录入</small>
-                    <strong>
-                      {matched.length - missing.length}
-                    </strong>
-                  </div>
-                  <div>
-                    {page === "成绩管理" ? <button className="missing-filter" aria-pressed={missingOnly}
-                      onClick={() => { setMissingOnly(!missingOnly); setIndex(1); }}>
-                      未录入 <strong>{missing.length}</strong>
-                    </button> : <><small>未录入</small><strong>{missing.length}</strong></>}
-                  </div>
-                  <div>
-                    <small>当前科目</small>
-                    <strong>{user.course}</strong>
-                  </div>
-                </div>
-              )}
-              <section className="table">
-                <table>
-                  <thead>
-                    <tr>
-                      <th>学号</th>
-                      <th>姓名</th>
-                      <th>班级</th>
-                      <th>
-                        {page === "学生管理"
-                          ? "授课教师"
-                          : selectedCourse
-                            ? selectedCourse + "成绩"
-                            : "完整成绩"}
-                      </th>
-                      {user.role === 1 && <th>状态</th>}
-                      {user.role !== 2 && <th>操作</th>}
-                    </tr>
-                  </thead>
-                  <tbody>
-                    {rows.slice((tablePage - 1) * 10, tablePage * 10).map((s) => (
-                      <tr key={s.id}>
-                        <td>{s.id}</td>
-                        <td>
-                          <button
-                            className="link"
-                            onClick={() =>
-                              setDrawer({ op: "detail", value: s })
-                            }
-                          >
-                            {s.name}
-                          </button>
-                        </td>
-                        <td>{className(s.classId)}</td>
-                        <td>
-                          {page === "学生管理" ? (
-                            s.teachers
-                              .map(
-                                (t) =>
-                                  data.users.find((u) => u.username === t)
-                                    ?.name || t,
-                              )
-                              .join("、")
-                          ) : selectedCourse ? (
-                            <span
-                              className={
-                                score(s) !== null && score(s)! < 60
-                                  ? "fail"
-                                  : ""
-                              }
-                            >
-                              {score(s) ?? "未录入"}
-                            </span>
-                          ) : s.grades.length ? (
-                            s.grades
-                              .map((g) => `${g.course} ${g.score}`)
-                              .join(" / ")
-                          ) : (
-                            "未录入"
-                          )}
-                        </td>
-                        {user.role === 1 && (
-                          <td>
-                            <Status value={score(s)} />
-                          </td>
-                        )}
-                        {user.role !== 2 && (
-                          <td>
-                            {user.role === 0 && page === "学生管理" ? (
-                              <button
-                                className="link"
-                                onClick={() =>
-                                  setDrawer({ op: "student", value: { ...s } })
-                                }
-                              >
-                                编辑
-                              </button>
-                            ) : user.role === 1 ? (
-                              <button
-                                className="link"
-                                onClick={() => openGrade(s)}
-                              >
-                                录入 / 修改
-                              </button>
-                            ) : (
-                              <button
-                                className="link"
-                                onClick={() =>
-                                  setDrawer({ op: "detail", value: s })
-                                }
-                              >
-                                查看
-                              </button>
-                            )}
-                          </td>
-                        )}
-                      </tr>
-                    ))}
-                  </tbody>
-                </table>
-                {!rows.length && (
-                  <p className="empty">
-                    {missingOnly ? "当前范围已无待补录学生。" : "没有符合条件的学生。"}
-                  </p>
-                )}
-                <div className="pagination">
-                  共 {rows.length} 名学生
-                  <span>
-                    <button
-                      className="secondary"
-                      disabled={tablePage === 1}
-                      onClick={() => setIndex(tablePage - 1)}
-                    >
-                      上一页
-                    </button>{" "}
-                    {tablePage}{" "}
-                    <button
-                      className="secondary"
-                      disabled={tablePage * 10 >= rows.length}
-                      onClick={() => setIndex(tablePage + 1)}
-                    >
-                      下一页
-                    </button>
-                  </span>
-                </div>
-              </section>
-            </>
-          )}
-          {page === "我的班级" && user.role === 2 && <ClassRanking data={data} username={user.username} />}
           {page === "教师管理" && (
             <section className="table">
               <table>
@@ -773,90 +609,278 @@ function App() {
               </table>
             </section>
           )}
-          {stats && (
-            <>
-              {filter}
-              {!selectedCourse ? (
-                <p>请选择统计科目。</p>
-              ) : (
-                (() => {
-                  const valid = rows
-                      .filter((s) => score(s) !== null)
-                      .sort(
-                        (a, b) =>
-                          score(b)! - score(a)! || a.id.localeCompare(b.id),
-                      ),
-                    values = valid.map((s) => score(s)!);
-                  return (
-                    <>
-                      <div className="summary">
-                        {[
-                          [
-                            "平均分",
-                            values.length
-                              ? (
-                                  values.reduce((a, b) => a + b, 0) /
-                                  values.length
-                                ).toFixed(2)
-                              : "--",
-                          ],
-                          [
-                            "最高分",
-                            values.length ? Math.max(...values) : "--",
-                          ],
-                          [
-                            "最低分",
-                            values.length ? Math.min(...values) : "--",
-                          ],
-                          [
-                            "及格率",
-                            values.length
-                              ? (
-                                  (values.filter((v) => v >= 60).length /
-                                    values.length) *
-                                  100
-                                ).toFixed(2) + "%"
-                              : "--",
-                          ],
-                          ["未录入", rows.length - values.length],
-                        ].map(([k, v]) => (
-                          <div key={k}>
-                            <small>{k}</small>
-                            <strong>{v}</strong>
-                          </div>
-                        ))}
-                      </div>
-                      <section className="table">
-                        <table>
-                          <thead>
-                            <tr>
-                              <th>排名</th>
-                              <th>学号</th>
-                              <th>姓名</th>
-                              <th>成绩</th>
-                            </tr>
-                          </thead>
-                          <tbody>
-                            {valid.map((s, i) => (
-                              <tr key={s.id}>
-                                <td>
-                                  {valid.findIndex(
-                                    (t) => score(t) === score(s),
-                                  ) + 1}
-                                </td>
-                                <td>{s.id}</td>
-                                <td>{s.name}</td>
-                                <td>{score(s)}</td>
-                              </tr>
-                            ))}
-                          </tbody>
-                        </table>
-                      </section>
-                    </>
-                  );
-                })()
+          {(isGradePage || studentTable) && (
+            <section className={isGradePage ? "panel grade-query" : undefined}
+              aria-label={isGradePage ? "成绩查询面板" : undefined}>
+              {isGradePage && (
+                <label className="grade-view-picker">
+                  查看内容
+                  <select value={gradeView} onChange={(e) => setGradeView(e.target.value as GradeView)}>
+                    {viewOptions.map((view) => <option key={view} value={view}>
+                      {view === "statistics" && user.role === 1 ? "班级统计与排名" : gradeViews[view]}
+                    </option>)}
+                  </select>
+                </label>
               )}
-            </>
+              {showGradeDetails && user.role === 2 &&
+                rows.map((s) => (
+                  <MyScores
+                    key={s.id}
+                    student={s}
+                    className={className(s.classId)}
+                  />
+                ))}
+              {isGradePage && gradeView === "trend" && <GradeTrend data={data} user={user} revision={rev} />}
+              {isGradePage && gradeView === "radar" && <ExamRadar data={data} user={user} revision={rev}
+                manage={() => changePage("考试管理")} />}
+              {isGradePage && gradeView === "ranking" && <ClassRanking data={data} username={user.username} />}
+              {isGradePage && (gradeView === "distribution" || gradeView === "averages") &&
+                <AssessmentWorkspace data={data} user={user} revision={rev} api={api} refresh={refresh} chart={gradeView} />}
+              {page === "成绩管理" && (showGradeDetails || stats) && <label className="round-picker">考核轮次
+                  <select aria-label="考核轮次" value={round?.id ?? 0} onChange={e => { setRoundId(Number(e.target.value)); setIndex(1); }}>
+                    <option value={0}>日常成绩 / 独立考试</option>
+                    {data.rounds?.filter(r => r.courses.includes(user.course)).map(r =>
+                      <option key={r.id} value={r.id}>{r.date} · {r.type}</option>)}
+                  </select></label>}
+              {(studentTable || stats) && filter}
+              {studentTable && (
+                <>
+                  {user.role === 1 && (
+                    <div className="summary">
+                      <div>
+                        <small>当前筛选学生</small>
+                        <strong>{matched.length}</strong>
+                      </div>
+                      <div>
+                        <small>已录入</small>
+                        <strong>
+                          {matched.length - missing.length}
+                        </strong>
+                      </div>
+                      <div>
+                        {page === "成绩管理" ? <button className="missing-filter" aria-pressed={missingOnly}
+                          onClick={() => { setMissingOnly(!missingOnly); setIndex(1); }}>
+                          未录入 <strong>{missing.length}</strong>
+                        </button> : <><small>未录入</small><strong>{missing.length}</strong></>}
+                      </div>
+                      <div>
+                        <small>当前科目</small>
+                        <strong>{user.course}</strong>
+                      </div>
+                    </div>
+                  )}
+                  <section className="table">
+                    <table>
+                      <thead>
+                        <tr>
+                          <th>学号</th>
+                          <th>姓名</th>
+                          <th>班级</th>
+                          <th>
+                            {page === "学生管理"
+                              ? "授课教师"
+                              : selectedCourse
+                                ? selectedCourse + "成绩"
+                                : "完整成绩"}
+                          </th>
+                          {user.role === 1 && <th>状态</th>}
+                          {user.role !== 2 && <th>操作</th>}
+                        </tr>
+                      </thead>
+                      <tbody>
+                        {rows.slice((tablePage - 1) * 10, tablePage * 10).map((s) => (
+                          <tr key={s.id}>
+                            <td>{s.id}</td>
+                            <td>
+                              <button
+                                className="link"
+                                onClick={() =>
+                                  setDrawer({ op: "detail", value: s })
+                                }
+                              >
+                                {s.name}
+                              </button>
+                            </td>
+                            <td>{className(s.classId)}</td>
+                            <td>
+                              {page === "学生管理" ? (
+                                s.teachers
+                                  .map(
+                                    (t) =>
+                                      data.users.find((u) => u.username === t)
+                                        ?.name || t,
+                                  )
+                                  .join("、")
+                              ) : selectedCourse ? (
+                                <span
+                                  className={
+                                    score(s) !== null && score(s)! < 60
+                                      ? "fail"
+                                      : ""
+                                  }
+                                >
+                                  {score(s) ?? "未录入"}
+                                </span>
+                              ) : s.grades.length ? (
+                                s.grades
+                                  .map((g) => `${g.course} ${g.score}`)
+                                  .join(" / ")
+                              ) : (
+                                "未录入"
+                              )}
+                            </td>
+                            {user.role === 1 && (
+                              <td>
+                                <Status value={score(s)} />
+                              </td>
+                            )}
+                            {user.role !== 2 && (
+                              <td>
+                                {user.role === 0 && page === "学生管理" ? (
+                                  <button
+                                    className="link"
+                                    onClick={() =>
+                                      setDrawer({ op: "student", value: { ...s } })
+                                    }
+                                  >
+                                    编辑
+                                  </button>
+                                ) : user.role === 1 ? (
+                                  <button
+                                    className="link"
+                                    onClick={() => openGrade(s)}
+                                  >
+                                    录入 / 修改
+                                  </button>
+                                ) : (
+                                  <button
+                                    className="link"
+                                    onClick={() =>
+                                      setDrawer({ op: "detail", value: s })
+                                    }
+                                  >
+                                    查看
+                                  </button>
+                                )}
+                              </td>
+                            )}
+                          </tr>
+                        ))}
+                      </tbody>
+                    </table>
+                    {!rows.length && (
+                      <p className="empty">
+                        {missingOnly ? "当前范围已无待补录学生。" : "没有符合条件的学生。"}
+                      </p>
+                    )}
+                    <div className="pagination">
+                      共 {rows.length} 名学生
+                      <span>
+                        <button
+                          className="secondary"
+                          disabled={tablePage === 1}
+                          onClick={() => setIndex(tablePage - 1)}
+                        >
+                          上一页
+                        </button>{" "}
+                        {tablePage}{" "}
+                        <button
+                          className="secondary"
+                          disabled={tablePage * 10 >= rows.length}
+                          onClick={() => setIndex(tablePage + 1)}
+                        >
+                          下一页
+                        </button>
+                      </span>
+                    </div>
+                  </section>
+                </>
+              )}
+              {stats && (
+                <>
+                  {!selectedCourse ? (
+                    <p>请选择统计科目。</p>
+                  ) : (
+                    (() => {
+                      const valid = matched
+                          .filter((s) => score(s) !== null)
+                          .sort(
+                            (a, b) =>
+                              score(b)! - score(a)! || a.id.localeCompare(b.id),
+                          ),
+                        values = valid.map((s) => score(s)!);
+                      return (
+                        <>
+                          <div className="summary">
+                            {[
+                              [
+                                "平均分",
+                                values.length
+                                  ? (
+                                      values.reduce((a, b) => a + b, 0) /
+                                      values.length
+                                    ).toFixed(2)
+                                  : "--",
+                              ],
+                              [
+                                "最高分",
+                                values.length ? Math.max(...values) : "--",
+                              ],
+                              [
+                                "最低分",
+                                values.length ? Math.min(...values) : "--",
+                              ],
+                              [
+                                "及格率",
+                                values.length
+                                  ? (
+                                      (values.filter((v) => v >= 60).length /
+                                        values.length) *
+                                      100
+                                    ).toFixed(2) + "%"
+                                  : "--",
+                              ],
+                                ["未录入", matched.length - values.length],
+                            ].map(([k, v]) => (
+                              <div key={k}>
+                                <small>{k}</small>
+                                <strong>{v}</strong>
+                              </div>
+                            ))}
+                          </div>
+                          <section className="table">
+                            <table>
+                              <thead>
+                                <tr>
+                                  <th>排名</th>
+                                  <th>学号</th>
+                                  <th>姓名</th>
+                                  <th>成绩</th>
+                                </tr>
+                              </thead>
+                              <tbody>
+                                {valid.map((s) => (
+                                  <tr key={s.id}>
+                                    <td>
+                                      {valid.findIndex(
+                                        (t) => score(t) === score(s),
+                                      ) + 1}
+                                    </td>
+                                    <td>{s.id}</td>
+                                    <td>{s.name}</td>
+                                    <td>{score(s)}</td>
+                                  </tr>
+                                ))}
+                              </tbody>
+                            </table>
+                          </section>
+                        </>
+                      );
+                    })()
+                  )}
+                </>
+              )}
+            </section>
           )}
           {settings && (
             <form

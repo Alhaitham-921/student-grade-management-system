@@ -51,6 +51,17 @@ async function main() {
     for (const [id, name] of [["001", "张三"], ["002", "李四"]]) {
       await action("student", { id, name, classId: 0, teachers: ["T0001"] });
     }
+    const adminPage = await admin.newPage();
+    await adminPage.goto("/");
+    await adminPage.getByRole("navigation").getByRole("button", { name: "成绩查询", exact: true }).click();
+    const adminPanel = adminPage.getByRole("region", { name: "成绩查询面板" });
+    const adminView = adminPanel.getByLabel("查看内容");
+    assert.equal(await adminView.inputValue(), "details");
+    await adminView.selectOption("statistics");
+    await adminPanel.getByText("请选择统计科目。").waitFor();
+    await adminView.selectOption("details");
+    await adminPanel.getByRole("columnheader", { name: "学号" }).waitFor();
+    await adminPage.close();
     const page = await browser.newPage({ baseURL });
     await page.goto("/");
     await page.getByLabel("账号", { exact: true }).fill("T0001");
@@ -161,7 +172,11 @@ async function main() {
     const pupilPage = await pupil.context.newPage();
     await pupilPage.goto("/");
     for (const viewer of [page, pupilPage]) {
-      await viewer.getByRole("button", { name: "考核雷达图", exact: true }).click();
+      const panel = viewer.getByRole("region", { name: "成绩查询面板" });
+      assert.equal(await panel.getByLabel("查看内容").inputValue(), "details");
+      await panel.getByRole("table").waitFor();
+      assert.equal(await viewer.getByRole("navigation").getByText("考核雷达图").count(), 0);
+      await panel.getByLabel("查看内容").selectOption("radar");
       await viewer.getByLabel("查看考核轮次").selectOption(String(weekly.id));
       await viewer.getByRole("img", { name: /本轮各科成绩雷达图/ }).waitFor();
       assert.deepEqual((await viewer.locator(".radar-values dd").allTextContents()).sort(), ["0 分","81 分","未录入"].sort());
@@ -181,8 +196,10 @@ async function main() {
     await pupilPage.setViewportSize({ width: 390, height: 844 });
     await pupilPage.emulateMedia({ reducedMotion: "no-preference" });
     await pupilPage.reload();
-    await pupilPage.getByRole("button", { name: "打开导航" }).click();
-    await pupilPage.getByRole("button", { name: "考核雷达图", exact: true }).click();
+    const pupilView = pupilPage.getByLabel("查看内容");
+    await pupilView.selectOption("ranking");
+    await pupilPage.getByText("我的排名", { exact: false }).waitFor();
+    await pupilView.selectOption("radar");
     await pupilPage.getByLabel("查看考核轮次").selectOption(String(weekly.id));
     await pupilPage.locator(".radar-shape polygon").waitFor();
     assert.equal(await pupilPage.locator(".radar-shape").evaluate(el => getComputedStyle(el).animationName), "radar-reveal");
@@ -243,7 +260,17 @@ async function main() {
     await change(teacher, { ...request, kind: "grades", student: "002", value: "缓考" });
     await change(teacher, { ...request, kind: "submit" });
     await change(unsignedAdmin, { kind: "publish", id });
-    await teacherPage.getByRole("button", { name: "成绩趋势", exact: true }).click();
+    assert.equal(await teacherPage.locator(".assessment-distribution").count(), 0);
+    await teacherPage.getByRole("button", { name: "成绩管理", exact: true }).click();
+    const teacherView = teacherPage.getByLabel("查看内容");
+    await teacherView.selectOption("statistics");
+    await teacherPage.getByRole("columnheader", { name: "排名" }).waitFor();
+    await teacherView.selectOption("distribution");
+    await teacherPage.getByText("实际参评 1 人", { exact: false }).waitFor();
+    await teacherView.selectOption("averages");
+    await teacherPage.getByText("0.0 分 · 1 人", { exact: true }).waitFor();
+    assert.equal(await teacherPage.locator(".assessment-distribution").count(), 0);
+    await teacherView.selectOption("trend");
     await teacherPage.getByLabel("范围").selectOption("class");
     await teacherPage.getByText("目前只有一场可统计的考试，至少两场才会显示趋势。").waitFor();
     assert.equal(await teacherPage.locator(".grade-trend polyline").count(), 0);
@@ -284,7 +311,9 @@ async function main() {
     assert.equal(await teacherPage.locator(".grade-trend circle").count(), 2);
     await pupilPage.reload();
     await pupilPage.getByRole("button", { name: "打开导航" }).click();
-    await pupilPage.getByRole("button", { name: "考核雷达图", exact: true }).click();
+    await pupilPage.getByRole("button", { name: "考试成绩", exact: true }).click();
+    await pupilPage.getByRole("button", { name: "查看考核雷达图", exact: true }).click();
+    assert.equal(await pupilView.inputValue(), "radar");
     await pupilPage.getByLabel("查看考核轮次").selectOption(secondId);
     await pupilPage.getByLabel("对比上次同类考试").check();
     await pupilPage.getByText("变化 -14 分").waitFor();
