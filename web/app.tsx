@@ -1,3 +1,4 @@
+import { AssessmentWorkspace } from "./assessment-workspace";
 import { ExamRadar } from "./exam-radar";
 import { GradeEntry, type GradeInput } from "./grade-entry";
 import { BookIcon, Status, MyScores } from "./components";
@@ -55,13 +56,13 @@ function App() {
           "班级管理",
           "成绩查询",
           "统计分析",
-          "成绩趋势", "考核雷达图",
+          "成绩趋势", "考核雷达图", "考试管理",
           "系统管理",
           "账号设置",
         ]
       : user?.role === 1
-        ? ["成绩管理", "班级统计", "成绩排名", "成绩趋势", "考核雷达图", "授权学生", "账号设置"]
-        : ["我的成绩", "成绩趋势", "考核雷达图", "我的班级", "账号设置"];
+        ? ["成绩管理", "班级统计", "成绩排名", "成绩趋势", "考核雷达图", "考试管理", "授权学生", "账号设置"]
+        : ["我的成绩", "成绩趋势", "考核雷达图", "考试成绩", "我的班级", "账号设置"];
   async function refresh() {
     try {
       const r = await api<Snapshot>("snapshot");
@@ -482,8 +483,10 @@ function App() {
               {note}
             </div>
           )}
-          {page === "考核雷达图" && <ExamRadar data={data} user={user} revision={rev} busy={busy}
-            createRound={params => action("exam-round", params)} />}
+          {page === "考核雷达图" && <ExamRadar data={data} user={user} revision={rev}
+            manage={() => changePage("考试管理")} />}
+          {(page === "考试管理" || page === "考试成绩") && <AssessmentWorkspace data={data} user={user} revision={rev}
+            api={api} refresh={refresh} showRadar={() => changePage("考核雷达图")} />}
           {page === "成绩趋势" && <GradeTrend data={data} user={user} revision={rev} />}
           {page === "系统首页" && (
             <>

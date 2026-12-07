@@ -7,9 +7,12 @@ interface Profile {
   type: string;
   scores: Record<string, number | null>;
   legacy?: boolean;
+  category?: string;
+  term?: string;
+  statuses?: Record<string, string>;
 }
 
-function RadarPlot({ entries }: { entries: [string, number | null][] }) {
+function RadarPlot({ entries, comparison }: { entries: [string, number | null][]; comparison?: (number | null)[] }) {
   const position = (i: number, value: number) => {
     const angle = i * 2 * Math.PI / entries.length - Math.PI / 2;
     return { x: 240 + 1.3 * value * Math.cos(angle), y: 168 + 1.3 * value * Math.sin(angle) };
@@ -30,6 +33,10 @@ function RadarPlot({ entries }: { entries: [string, number | null][] }) {
         </text></g>;
     })}
     <g className="radar-shape">
+      {comparison?.every((value): value is number => value !== null) && <polygon className="radar-comparison"
+        points={ring(comparison)} />}
+      {comparison?.map((v, i) => v === null ? null : <circle className="radar-comparison-dot" key={entries[i][0]}
+        cx={position(i, v).x} cy={position(i, v).y} r="3" />)}
       {complete && <polygon points={ring(entries.map(([, value]) => value!))} />}
       {entries.map(([course, value], i) => {
         if (value === null) return null;
@@ -43,14 +50,12 @@ function RadarPlot({ entries }: { entries: [string, number | null][] }) {
   </svg>;
 }
 
-export function ExamRadar({ data, user, revision, busy, createRound }: {
-  data: Snapshot; user: User; revision: number; busy: boolean;
-  createRound: (params: { date: string; type: string }) => Promise<void>;
+export function ExamRadar({ data, user, revision, manage }: {
+  data: Snapshot; user: User; revision: number; manage: () => void;
 }) {
   const [student, setStudent] = useState("");
   const [selection, setSelection] = useState("");
-  const [type, setType] = useState("月考");
-  const [date, setDate] = useState("");
+  const [compare, setCompare] = useState(false);
   const [result, setResult] = useState<{ key: string; rounds: Profile[]; error?: string }>();
   const current = data.students.find(s => s.id === student) ?? data.students[0];
   const id = current?.id;
@@ -70,16 +75,11 @@ export function ExamRadar({ data, user, revision, busy, createRound }: {
   const rounds = loaded?.rounds ?? [];
   const round = rounds.find(r => String(r.id) === selection) ?? rounds[0];
   const entries = Object.entries(round?.scores ?? {});
+  const earlier = round?.category && round.term ? rounds.slice(rounds.indexOf(round) + 1).find(r =>
+    r.category === round.category && r.term === round.term && entries.some(([course]) => typeof r.scores[course] === "number")) : undefined;
+  const comparison = compare && earlier ? earlier : undefined;
   return <section className="panel exam-radar">
-    {user.role === 0 && <details><summary>安排统一考核</summary>
-      <form className="filters" onSubmit={e => { e.preventDefault(); void createRound({ date, type }); }}>
-        <label>考试类型<select value={type} onChange={e => setType(e.target.value)}>
-          {["周测", "月考", "期中考", "期末考"].map(t => <option key={t}>{t}</option>)}
-        </select></label>
-        <label>考试日期<input type="date" required value={date} onChange={e => setDate(e.target.value)}/></label>
-        <button disabled={busy}>创建轮次</button>
-      </form><p>本轮面向全部班级，包含创建时所有任课教师的科目。</p>
-    </details>}
+    {user.role === 0 && <button className="secondary" onClick={manage}>创建或管理考试</button>}
     <div className="filters">
       {user.role !== 2 && <label>学生<select aria-label="查看学生" value={id ?? ""} onChange={e => setStudent(e.target.value)}>
         {data.students.map(s => <option key={s.id} value={s.id}>{s.name} · {s.id}</option>)}
@@ -87,18 +87,24 @@ export function ExamRadar({ data, user, revision, busy, createRound }: {
       {round && <label>考核轮次<select aria-label="查看考核轮次" value={String(round.id)} onChange={e => setSelection(e.target.value)}>
         {rounds.map(r => <option key={r.id} value={String(r.id)}>{r.date} · {r.type}{r.legacy ? "（历史记录）" : ""}</option>)}
       </select></label>}
+      {earlier && <label><input type="checkbox" checked={compare} onChange={e => setCompare(e.target.checked)} />对比上次同类考试</label>}
     </div>
     {loaded?.error ? <p role="alert">{loaded.error}</p> : !id ? <p>暂无可查看的学生。</p> :
       !loaded ? <p role="status">正在读取考核…</p> : !round ? <p>暂无统一考核或具名考试记录。</p> :
-      <div key={key + ":" + round.id}>
+      <div key={key + ":" + round.id + ":" + (comparison?.id ?? "")}>
         <h2>{current.name} · {round.type}</h2>
-        <p>{round.date} · 已录入 {entries.filter(([,v]) => v !== null).length} / {entries.length} 科</p>
+        <p>{round.date} · 已登记 {entries.filter(([course,v]) => v !== null || round.statuses?.[course]).length} / {entries.length} 科</p>
         {round.legacy && <p>历史视图按录入日期和考试名称归集，仅列有具名记录的科目。同科出现多条时标为待核对。</p>}
+        {comparison && <p className="compare-caption">对比 · {comparison.date} {comparison.type}{entries.length >= 3 && "（绿色）"}</p>}
         <div className="radar-layout">
-          {entries.length >= 3 && <RadarPlot entries={entries} />}
+          {entries.length >= 3 && <RadarPlot entries={entries} comparison={comparison && entries.map(([c]) => comparison.scores[c] ?? null)} />}
           <dl className="radar-values">{entries.map(([course, score]) => <div key={course}>
-            <dt>{course}</dt><dd>{score === null ? round.legacy ? "待核对" : "未录入" : Number(score.toFixed(2)) + " 分"}</dd>
+            <dt>{course}</dt><dd>{score === null ? round.legacy ? "待核对" : (round.statuses?.[course] ?? "未录入") : Number(score.toFixed(2)) + " 分"}</dd>
+            {comparison && typeof comparison.scores[course] === "number" && <small>上次 {comparison.scores[course]} 分
+              {score !== null && " · 变化 " + ((score - comparison.scores[course] > 0 ? "+" : "") + Number((score - comparison.scores[course]).toFixed(2)) + " 分")}</small>}
             <span className="score-track">{score !== null && <i style={{ width: score + "%" }} />}</span>
+            {comparison && typeof comparison.scores[course] === "number" &&
+              <span className="score-track comparison-track" aria-hidden="true"><i style={{ width: comparison.scores[course] + "%" }} /></span>}
           </div>)}</dl>
         </div>
         <small>{entries.length < 3 ? "少于三科，按科目显示分数条。" : "每圈 25 分，外圈 100 分。缺少分数的轴留空。"}</small>

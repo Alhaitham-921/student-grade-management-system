@@ -32,7 +32,37 @@ static void addClassRanking(cJSON *data) {
     }
 }
 #include "extended.h"
+static const char *saveExamEvents(cJSON *params)
+{
+    const char *kind = str(params, "kind");
+    const char *event = NULL;
+    if (!strcmp(kind, "create") && (currentUser.type == ADMIN || currentUser.type == TEACHER))
+        event = "assessment-create";
+    else if (!strcmp(kind, "category") && (currentUser.type == ADMIN || currentUser.type == TEACHER))
+        event = "assessment-category";
+    else if (!strcmp(kind, "grades") && currentUser.type == TEACHER)
+        event = "assessment-grades";
+    else if (!strcmp(kind, "submit") && currentUser.type == TEACHER)
+        event = "assessment-submit";
+    else if ((!strcmp(kind, "publish") || !strcmp(kind, "return")) && currentUser.type == ADMIN)
+        event = !strcmp(kind, "publish") ? "assessment-publish" : "assessment-return";
+    else if (!strcmp(kind, "request") && currentUser.type == STUDENT)
+        event = "assessment-request";
+    else if (!strcmp(kind, "resolve") && currentUser.type == TEACHER)
+        event = "assessment-resolve";
+    if (!event) return "无权操作";
+
+    cJSON *parts = cJSON_GetObjectItemCaseSensitive(params, "parts"), *part;
+    if (!cJSON_IsArray(parts) || cJSON_GetArraySize(parts) < 1) return "没有变更可保存";
+    cJSON_ArrayForEach(part, parts) {
+        if (!cJSON_IsString(part) || !part->valuestring || strlen(part->valuestring) >= 1900 ||
+            strpbrk(part->valuestring, "\r\n\t")) return "考试数据超出单条记录容量";
+    }
+    cJSON_ArrayForEach(part, parts) auditEvent(event, part->valuestring);
+    return saveAll() ? NULL : "保存失败，已回滚";
+}
 static const char* mutate(const char*op,cJSON*p){
+ if(!strcmp(op,"assessment"))return saveExamEvents(p);
  if(!strcmp(op,"password")){const char*old=str(p,"oldPassword"),*pass=str(p,"password");if(!verifyPassword(old,currentUser.password))return "当前密码错误";if(strlen(pass)<6||strlen(pass)>19||!strcmp(pass,"admin"))return "密码须为6–19字节，不能使用默认密码";int i=actor(currentUser.username);hashPassword(pass,users[i].password);auditEvent("password-change",currentUser.username);return saveAll()?NULL:"保存失败，已回滚";}
  if(!strcmp(op,"grade")){int i=findStudentIndex(str(p,"id"));cJSON*v=cJSON_GetObjectItem(p,"score");if(currentUser.type!=TEACHER||i<0||!hasTeacherAccess(&students[i]))return "无权操作";if(!cJSON_IsNumber(v)||!isfinite(v->valuedouble)||v->valuedouble<0||v->valuedouble>100)return "成绩必须为0–100";Student*s=&students[i];int k=courseIndex(s,currentUser.teachCourse);
  const char *mode = str(p, "mode");

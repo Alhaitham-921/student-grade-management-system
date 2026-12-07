@@ -21,7 +21,7 @@ typedef struct
 } State;
 static State baseline;
 static int baselineReady, ioOK = 1, auditOverflow;
-static char activeDir[MAX_PATH], pendingAudit[32768];
+static char activeDir[MAX_PATH], pendingAudit[262144];
 static HANDLE directoryLock = INVALID_HANDLE_VALUE;
 static const char *files[] = {"users.dat", "students.dat", "classes.dat", "metadata.dat", "audit.dat"};
 static void capture(State *s)

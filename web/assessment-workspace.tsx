@@ -1,0 +1,282 @@
+import { useEffect, useState } from "react";
+import { assessmentValue } from "./assessment-types";
+import type { Assessment, AssessmentDetail, AssessmentIndex, AssessmentRow, AssessmentValue, ImportRow } from "./assessment-types";
+import type { Result, Snapshot, User } from "./types";
+
+type Api = <T>(url: string, body?: unknown) => Promise<Result<T>>;
+type Change = (values: Record<string, unknown>) => Promise<boolean>;
+const endpoint = (route: string, params: Record<string, string>) => "/api/assessments/" + route + "?" + new URLSearchParams(params);
+const sortable = (v: AssessmentValue) => typeof v === "number" ? v : -1;
+
+function Setup({ data, user, categories, busy, change }: {
+  data: Snapshot; user: User; categories: string[]; busy: boolean; change: Change;
+}) {
+  const month = new Date().getMonth() + 1, year = new Date().getFullYear();
+  const yearStart = month >= 9 ? year : year - 1;
+  return <div className="panel assessment-setup">
+    <details><summary>{user.role === 0 ? "创建统一考核" : "新建自定义考试"}</summary>
+      <form onSubmit={async e => {
+        e.preventDefault();
+        const form = e.currentTarget, fields = new FormData(form);
+        if (await change({ kind: "create", title: fields.get("title"), category: fields.get("category"),
+          term: fields.get("term"), date: fields.get("date"), classIds: fields.getAll("classIds").map(Number) })) form.reset();
+      }}>
+        <div className="assessment-fields">
+          <label>考试名称<input name="title" required maxLength={30} placeholder="例如 函数专题小测" /></label>
+          <label>考试分类<select name="category" required>{categories.map(c => <option key={c}>{c}</option>)}</select></label>
+          <label>学年学期<input name="term" required maxLength={25} defaultValue={yearStart + "—" + (yearStart + 1) + "学年 第" + (month >= 9 || month <= 2 ? "一" : "二") + "学期"} /></label>
+          <label>考试日期<input name="date" type="date" required /></label>
+        </div>
+        {user.role === 1 && <fieldset><legend>参加班级</legend><div className="assessment-checks">
+          {data.classes.filter(c => !c.inactive).map(c => <label key={c.id}><input name="classIds" type="checkbox" value={c.id} />{c.name}</label>)}
+        </div></fieldset>}
+        {user.role === 0 && <p>覆盖所有启用班级。系统按当前授课关系保存本轮名单和参评科目。</p>}
+        <button disabled={busy}>创建考试</button>
+      </form>
+    </details>
+    <details><summary>添加考试分类</summary>
+      <form className="filters" onSubmit={async e => {
+        e.preventDefault();
+        const form = e.currentTarget;
+        if (await change({ kind: "category", name: new FormData(form).get("name") })) form.reset();
+      }}><label>分类名称<input name="name" maxLength={15} required placeholder="例如 单元检测" /></label>
+        <button disabled={busy}>保存分类</button></form>
+    </details>
+  </div>;
+}
+
+function GradeFields({ initial, allowUnchanged = false }: { initial: AssessmentValue; allowUnchanged?: boolean }) {
+  const [status, setStatus] = useState(typeof initial === "string" ? initial : allowUnchanged ? "keep" : "score");
+  return <div className="assessment-inline">
+    <label>成绩状态<select name="status" value={status} onChange={e => setStatus(e.target.value)}>
+      {allowUnchanged && <option value="keep">保留原成绩</option>}
+      <option value="score">已评分</option><option>缺考</option><option>缓考</option>
+    </select></label>
+    {status === "score" && <label>分数<input name="score" type="number" min="0" max="100" step="any" required defaultValue={typeof initial === "number" ? initial : ""} /></label>}
+  </div>;
+}
+
+function valueFrom(form: FormData) {
+  const status = form.get("status");
+  return status === "keep" ? undefined : status === "score" ? Number(form.get("score")) : status;
+}
+
+function GradeForm({ exam, rows, busy, change }: { exam: Assessment; rows: AssessmentRow[]; busy: boolean; change: Change }) {
+  const [choice, setChoice] = useState("");
+  const row = rows.find(r => r.student === choice) ?? rows[0];
+  if (!row) return null;
+  return <details><summary>录入或更正单个学生</summary>
+    <form onSubmit={async e => {
+      e.preventDefault();
+      const form = e.currentTarget, fields = new FormData(form);
+      await change({ kind: "grades", id: exam.id, classId: row.classId, student: row.student,
+        value: valueFrom(fields), reason: fields.get("reason") });
+    }}>
+      <label>录入学生<select aria-label="录入学生" value={row.student} onChange={e => setChoice(e.target.value)}>
+        {rows.map(r => <option key={r.student} value={r.student}>{r.name} · {r.student}</option>)}
+      </select></label>
+      <GradeFields key={row.student + ":" + row.value} initial={row.value} />
+      {exam.published && <label>更正原因<input name="reason" required maxLength={100} /></label>}
+      <button disabled={busy}>保存成绩</button>
+    </form>
+  </details>;
+}
+
+function BatchForm({ exam, classId, api, saved }: { exam: Assessment; classId: number; api: Api; saved: () => Promise<void> }) {
+  const [file, setFile] = useState<File>();
+  const [overwrite, setOverwrite] = useState(false);
+  const [preview, setPreview] = useState<{ token: string; rows: ImportRow[] }>();
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState("");
+  return <details><summary>批量导入本轮成绩</summary>
+    <form onSubmit={async e => {
+      e.preventDefault();
+      if (!file) return;
+      setBusy(true); setError(""); setPreview(undefined);
+      try {
+        setPreview((await api<{ token: string; rows: ImportRow[] }>("assessments/preview",
+          { id: exam.id, classId, text: await file.text(), overwrite })).data);
+      } catch (e) { setError(String(e)); } finally { setBusy(false); }
+    }}>
+      <label>成绩文件<input type="file" accept=".csv,text/csv" required onChange={e => { setFile(e.target.files?.[0]); setPreview(undefined); }} /></label>
+      <label className="assessment-check"><input type="checkbox" checked={overwrite} onChange={e => { setOverwrite(e.target.checked); setPreview(undefined); }} />允许更正已有成绩</label>
+      <button disabled={busy}>预览导入</button>
+    </form>
+    {error && <p className="error" role="alert">{error}</p>}
+    {preview && <>
+      <div className="table"><table><thead><tr>{["文件行","学号","姓名","原成绩","导入值","核对结果"].map(x => <th key={x}>{x}</th>)}</tr></thead>
+        <tbody>{preview.rows.map(r => <tr key={r.line}><td>{r.line}</td><td>{r.id}</td><td>{r.name}</td>
+          <td>{assessmentValue(r.original)}</td><td>{r.raw}</td><td>{r.error || (r.original === null ? "新增" : "更正")}</td></tr>)}</tbody>
+      </table></div>
+      {preview.rows.some(r => r.error) ? <p role="status">请修正错误后重新预览。</p> : <form onSubmit={async e => {
+        e.preventDefault();
+        const reason = new FormData(e.currentTarget).get("reason");
+        setBusy(true); setError("");
+        try { await api("assessments/commit", { token: preview.token, reason }); setPreview(undefined); await saved(); }
+        catch (e) { setError(String(e)); } finally { setBusy(false); }
+      }}>
+        {exam.published && <label>更正原因<input name="reason" maxLength={100} required /></label>}
+        <button disabled={busy}>确认整批导入</button>
+      </form>}
+    </>}
+  </details>;
+}
+
+function ReviewForm({ exam, row, user, busy, change }: { exam: Assessment; row: AssessmentRow; user: User; busy: boolean; change: Change }) {
+  const canRequest = user.role === 2 && !row.review && row.value !== null;
+  const canResolve = row.writable && row.review && !row.review.response;
+  return <>
+    {row.review && <div className="assessment-review"><p>复核申请 · {row.review.reason}</p>
+      <p>{row.review.response ? "处理结果 · " + row.review.response : "等待任课教师处理"}</p></div>}
+    {(canRequest || canResolve) && <details><summary>{canRequest ? "申请复核" : "处理复核"}</summary>
+      <form onSubmit={async e => {
+        e.preventDefault();
+        const fields = new FormData(e.currentTarget);
+        await change({ kind: canRequest ? "request" : "resolve", id: exam.id, student: row.student, course: row.course,
+          reason: fields.get("reason"), value: canResolve ? valueFrom(fields) : undefined });
+      }}>
+        {canResolve && <GradeFields initial={null} allowUnchanged />}
+        <label>{canRequest ? "复核说明" : "处理说明"}<input name="reason" required maxLength={100} /></label>
+        <button disabled={busy}>{canRequest ? "提交复核" : "保存处理结果"}</button>
+      </form>
+    </details>}
+  </>;
+}
+
+function Distribution({ rows }: { rows: AssessmentRow[] }) {
+  const values = rows.map(r => r.value).filter((v): v is number => typeof v === "number");
+  const bands = [[0,59,"0–59"],[60,69,"60–69"],[70,79,"70–79"],[80,89,"80–89"],[90,100,"90–100"]] as const;
+  const pass = values.filter(v => v >= 60).length;
+  return <div className="assessment-distribution">
+    <p>实际参评 {values.length} 人{values.length ? " · 及格率 " + (100 * pass / values.length).toFixed(1) + "%" : ""}</p>
+    <dl className="radar-values">{bands.map(([low, high, label]) => {
+      const count = values.filter(v => v >= low && (high === 100 || v < high + 1)).length;
+      return <div key={label}><dt>{label} 分</dt><dd>{count} 人</dd>
+        <span className="score-track"><i style={{width: (values.length ? 100 * count / values.length : 0) + "%"}} /></span></div>;
+    })}</dl>
+  </div>;
+}
+
+export function AssessmentWorkspace({ data, user, revision, api, refresh, showRadar }: {
+  data: Snapshot; user: User; revision: number; api: Api; refresh: () => Promise<void>; showRadar: () => void;
+}) {
+  const [index, setIndex] = useState<AssessmentIndex>({ exams: [], categories: [] });
+  const [report, setReport] = useState<{ id: string; data: AssessmentDetail; revision: number }>();
+  const [selection, setSelection] = useState("");
+  const [term, setTerm] = useState("");
+  const [category, setCategory] = useState("");
+  const [classSelection, setClass] = useState<number>();
+  const [courseSelection, setCourse] = useState("");
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState("");
+  const [notice, setNotice] = useState("");
+  const [reload, setReload] = useState(0);
+  const terms = [...new Set(index.exams.map(e => e.term))];
+  const exams = index.exams.filter(e => (!term || e.term === term) && (!category || e.category === category));
+  const exam = exams.find(e => e.id === selection) ?? exams[0];
+  const id = exam?.id;
+  useEffect(() => {
+    let stale = false;
+    api<AssessmentIndex>("assessments").then(r => { if (!stale) setIndex(r.data); })
+      .catch(e => { if (!stale) setError(String(e)); });
+    return () => { stale = true; };
+  }, [api, revision, reload]);
+  useEffect(() => {
+    if (!id) return;
+    let stale = false;
+    api<AssessmentDetail>("assessments/detail?" + new URLSearchParams({ id })).then(r => {
+      if (!stale) setReport({ id, data: r.data, revision: r.revision });
+    }).catch(e => { if (!stale) setError(String(e)); });
+    return () => { stale = true; };
+  }, [api, id, revision, reload]);
+  const reportData = report?.id === id ? report?.data : undefined;
+  const groups = reportData?.groups ?? [];
+  const teacherClasses = exam?.classes.filter(c => groups.some(g => g.classId === c.id)) ?? [];
+  const classes = user.role === 1 ? teacherClasses : exam?.classes ?? [];
+  const classId = classes.some(c => c.id === classSelection) ? classSelection : classes[0]?.id;
+  const course = user.role === 1 ? user.course : exam?.courses.includes(courseSelection) ? courseSelection : exam?.courses[0];
+  const rows = reportData?.rows.filter(r => user.role === 2 || (r.classId === classId && r.course === course)) ?? [];
+  const ranked = rows.map(r => sortable(r.value)).filter(v => v >= 0).sort((a, b) => b - a);
+  const writable = rows.filter(r => r.writable);
+  const group = groups.find(g => g.classId === classId && g.course === course);
+  const canEdit = !!exam && writable.length > 0 && (exam.published || !group?.submitted);
+  async function saved() { setReload(value => value + 1); await refresh(); }
+  async function change(values: Record<string, unknown>) {
+    setBusy(true); setError(""); setNotice("");
+    try {
+      const expected = values.id && report?.id === values.id ? report.revision : revision;
+      await api("assessments/change", { ...values, revision: expected });
+      setNotice("已保存"); await saved(); return true;
+    } catch (e) { setError(String(e)); return false; } finally { setBusy(false); }
+  }
+  const exportParams = { id: id ?? "", classId: String(classId ?? "") };
+  return <>
+    {user.role !== 2 && <Setup data={data} user={user} categories={index.categories} busy={busy} change={change} />}
+    {error && <p className="error" role="alert">{error}</p>}
+    {notice && <p className="success" role="status">{notice}</p>}
+    <section className="panel">
+      <div className="filters">
+        <label>学期<select aria-label="学期筛选" value={term} onChange={e => setTerm(e.target.value)}>
+          <option value="">全部学期</option>{terms.map(t => <option key={t}>{t}</option>)}</select></label>
+        <label>分类<select aria-label="分类筛选" value={category} onChange={e => setCategory(e.target.value)}>
+          <option value="">全部分类</option>{[...new Set(index.exams.map(e => e.category))].map(c => <option key={c}>{c}</option>)}</select></label>
+        <label>考试<select aria-label="选择考试" value={id ?? ""} onChange={e => setSelection(e.target.value)}>
+          {exams.length ? exams.map(e => <option key={e.id} value={e.id}>{e.date} · {e.title}</option>) : <option value="">暂无考试</option>}
+        </select></label>
+      </div>
+      {user.role === 2 && exam && <div className="actions">
+        <a href={endpoint("export", { term: term || exam.term })}>下载本学期成绩单</a>
+        <button className="secondary" onClick={showRadar}>查看考核雷达图</button>
+      </div>}
+      {exam && <p>{exam.term} · {exam.category} · {exam.published ? "已发布" : "待发布"}</p>}
+      {exam && !reportData && <p role="status">正在读取考试成绩…</p>}
+    </section>
+    {exam && reportData && <>
+      {user.role === 0 && <section className="panel">
+        <h2>提交与发布</h2>
+        <div className="table"><table><thead><tr><th>考试时班级</th><th>科目</th><th>已登记 / 应考</th><th>状态</th></tr></thead><tbody>
+          {groups.map(g => <tr key={g.classId + ":" + g.course}><td>{exam.classes.find(c => c.id === g.classId)?.name}</td>
+            <td>{g.course}</td><td>{g.done} / {g.total}</td><td>{g.submitted ? "已提交" : "录入中"}
+              {g.submitted && !exam.published && <button className="link" disabled={busy} onClick={() => void change({ kind: "return", id, classId: g.classId, course: g.course })}>退回更正</button>}</td></tr>)}
+        </tbody></table></div>
+        {!exam.published && <button className="assessment-publish" disabled={busy || !groups.length || groups.some(g => !g.submitted || g.done !== g.total)}
+          onClick={() => { if (window.confirm("发布后学生即可查询本轮成绩。确认发布？")) void change({ kind: "publish", id }); }}>发布成绩</button>}
+      </section>}
+      {user.role !== 2 && <section className="panel assessment-tools">
+        <h2>班级成绩</h2>
+        <div className="filters">
+          <label>考试时班级<select aria-label="考试时班级" value={classId ?? ""} onChange={e => setClass(Number(e.target.value))}>
+            {classes.map(c => <option key={c.id} value={c.id}>{c.name}</option>)}</select></label>
+          {user.role === 0 && <label>科目<select aria-label="统计科目" value={course} onChange={e => setCourse(e.target.value)}>
+            {exam.courses.map(c => <option key={c}>{c}</option>)}</select></label>}
+          {classId !== undefined && <a href={endpoint("export", exportParams)}>导出本轮班级成绩</a>}
+          {user.role === 1 && classId !== undefined && <a href={endpoint("export", { ...exportParams, template: "1" })}>下载本轮录入模板</a>}
+        </div>
+        {group && <p>{group.done} / {group.total} 人已登记 · {exam.published ? "已发布" : group.submitted ? "已提交" : "录入中"}</p>}
+        {canEdit && classId !== undefined && <>
+          <GradeForm key={exam.id + ":" + classId} exam={exam} rows={writable} busy={busy} change={change} />
+          <BatchForm key={exam.id + ":" + classId} exam={exam} classId={classId} api={api} saved={saved} />
+        </>}
+        {user.role === 1 && group && !exam.published && !group.submitted &&
+          <button disabled={busy || group.done !== group.total} onClick={() => void change({ kind: "submit", id, classId })}>提交本班本科成绩</button>}
+      </section>}
+      <section className="panel">
+        <h2>{user.role === 2 ? "各科成绩与复核" : "成绩明细"}</h2>
+        <div className="table"><table><thead><tr>{user.role !== 2 && <><th>学号</th><th>姓名</th></>}<th>科目</th><th>成绩</th>{user.role !== 2 && <th>名次</th>}<th>复核</th></tr></thead>
+          <tbody>{rows.map(r => <tr key={r.student + ":" + r.course}>{user.role !== 2 && <><td>{r.student}</td><td>{r.name}</td></>}
+            <td>{r.course}</td><td>{assessmentValue(r.value)}</td>{user.role !== 2 && <td>{sortable(r.value) >= 0 ? ranked.indexOf(sortable(r.value)) + 1 : "—"}</td>}<td>
+              {exam.published && <ReviewForm exam={exam} row={r} user={user} busy={busy} change={change} />}
+            </td></tr>)}</tbody></table></div>
+      </section>
+      {user.role !== 2 && rows.length > 0 && <section className="panel assessment-charts" key={id + ":" + classId + ":" + course}>
+        <div><h2>分数分布</h2><Distribution rows={rows} />
+          <p>缺考、缓考和未录入不计入参评人数与及格率。</p></div>
+        <div><h2>同类考试均分</h2><dl className="radar-values">
+          {reportData.summaries.filter(r => r.classId === classId && r.course === course).map(r => <div key={r.id}>
+            <dt>{r.date} · {r.title}</dt><dd>{r.average.toFixed(1)} 分 · {r.count} 人</dd>
+            <span className="score-track"><i style={{width: r.average + "%"}} /></span>
+          </div>)}</dl><p>按所选学期、科目与考试时班级比较已发布成绩。</p></div>
+      </section>}
+    </>}
+  </>;
+}

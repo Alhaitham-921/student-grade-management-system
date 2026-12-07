@@ -1,3 +1,4 @@
+import { mountAssessments, readAssessments, assessmentProfiles } from "./assessments.mjs";
 import { gradeHistory, trendPoints } from "./grade-history.mjs";
 import express from "express";
 import session from "express-session";
@@ -259,7 +260,7 @@ app.post("/api/action/:op", async (req, res, next) => {
 import { readFile } from "node:fs/promises";
 function parseCSV(text) {
   if (Buffer.byteLength(text) > 8 * 1024 * 1024) throw Error("CSV 超过8 MiB");
-  text = text.replace(/^\uFEFF/, "");
+  text = text.replace(/^\uFEFF/, "").replaceAll("\r\n", "\n");
   const rows = [];
   let row = [],
     value = "",
@@ -516,7 +517,8 @@ app.get("/api/exam-radar", async (req, res, next) => {
         }
       }
     }
-    res.json({ data: [...rounds, ...[...legacy.values()].reverse().sort((a,b) => b.date.localeCompare(a.date))], revision: snapshot.revision });
+    const published = assessmentProfiles(readAssessments(log), student, req.session.user);
+    res.json({ data: [...published, ...rounds, ...[...legacy.values()].reverse().sort((a,b) => b.date.localeCompare(a.date))], revision: snapshot.revision });
   } catch (error) { next(error); }
 });
 app.get("/api/grade-trend", async (req, res, next) => {
@@ -559,6 +561,8 @@ app.get("/api/audit", async (req, res, next) => {
     next(e);
   }
 });
+
+mountAssessments(app, { rpc, readCommittedAudit, parseCSV });
 
 app.use(express.static(path.join(root, "dist")));
 app.get("/", (req, res) => res.sendFile(path.join(root, "dist/index.html")));
