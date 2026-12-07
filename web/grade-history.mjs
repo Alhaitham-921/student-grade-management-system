@@ -43,20 +43,3 @@ export function gradeHistory(log, current, course) {
   }
   return histories;
 }
-
-export function trendPoints(histories, scope) {
-  if (scope === "student") return [...histories.values()][0]?.map(r => ({ ...r, count: 1 })) ?? [];
-  const changes = new Map();
-  for (const [id, records] of histories) {
-    for (const record of records) {
-      if (!changes.has(record.record)) changes.set(record.record, []);
-      changes.get(record.record).push({ ...record, id });
-    }
-  }
-  const scores = new Map();
-  return [...changes].sort(([a], [b]) => a - b).map(([, group]) => {
-    for (const item of group) scores.set(item.id, item.score);
-    const sum = [...scores.values()].reduce((total, value) => total + value, 0);
-    return { time: group[0].time, count: scores.size, score: sum / scores.size };
-  });
-}

@@ -165,9 +165,7 @@ for (const group of classes) {
     const average = scores.reduce((total, score) => total + score, 0) / scores.length;
     for (const client of [admin, teacher.client]) {
       const points = await client.trend("class", group.id, teacher.course);
-      assert(points.length > scores.length);
-      assert.equal(points.at(-1).count, scores.length);
-      assert.equal(points.at(-1).score, average);
+      assert.deepEqual(points, [], "独立录入的成绩没有可统计的已发布考试");
     }
     const exported = await teacher.client.request("export?classId=" + group.id);
     const expected = group.grades[subject].at(-1).flatMap((score, index) =>

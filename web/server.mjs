@@ -1,5 +1,5 @@
-import { mountAssessments, readAssessments, assessmentProfiles } from "./assessments.mjs";
-import { gradeHistory, trendPoints } from "./grade-history.mjs";
+import { mountAssessments, readAssessments, assessmentProfiles, publishedClassTrend, publishedClassOptions } from "./assessments.mjs";
+import { gradeHistory } from "./grade-history.mjs";
 import express from "express";
 import session from "express-session";
 import createStore from "memorystore";
@@ -176,6 +176,10 @@ app.get("/api/snapshot", async (req, res, next) => {
     if (result.data) {
       const log = await readCommittedAudit();
       result.data.rounds = examRounds(log);
+      if (user.role !== 2) {
+        const visible = new Map(result.data.students.map(student => [student.id, student]));
+        result.data.publishedClasses = publishedClassOptions(readAssessments(log), user, visible);
+      }
       if (user.role === 1 && result.data.rounds.length) {
         const histories = courseHistory(log, result.data.students, user.course);
         for (const student of result.data.students)
@@ -533,20 +537,19 @@ app.get("/api/grade-trend", async (req, res, next) => {
       return res.status(403).json({ error: "无权查看该成绩曲线" });
     const snapshot = await rpc("snapshot", user.username);
     if (snapshot.error) return res.status(403).json(snapshot);
-    const students = snapshot.data.students.filter((student) =>
-      scope === "class" ? String(student.classId) === id : student.id === id,
-    );
-    const visible = scope === "class"
-      ? snapshot.data.classes.some((record) => String(record.id) === id)
-      : students.length > 0;
-    if (!visible) return res.status(403).json({ error: "无权查看该成绩曲线" });
-    const current = new Map(students.flatMap((student) => {
-      const grade = student.grades.find((item) => item.course === course);
-      return grade ? [[student.id, Math.fround(grade.score)]] : [];
-    }));
-    const histories = gradeHistory(await readCommittedAudit(), current, course);
-    const points = trendPoints(histories, scope);
-    res.json({ data: scope === "student" ? points : points.slice(-100), revision: snapshot.revision });
+    const visible = new Map(snapshot.data.students.map(student => [student.id, student]));
+    if (scope === "class") {
+      const state = readAssessments(await readCommittedAudit());
+      const current = snapshot.data.classes.some(record => String(record.id) === id);
+      const archived = !current && publishedClassOptions(state, user, visible).some(record => String(record.id) === id);
+      if (!current && !archived) return res.status(403).json({ error: "无权查看该成绩曲线" });
+      const points = publishedClassTrend(state, Number(id), course, user, visible);
+      return res.json({ data: points.slice(-100), revision: snapshot.revision });
+    }
+    const student = visible.get(id);
+    if (!student) return res.status(403).json({ error: "无权查看该成绩曲线" });
+    const records = courseHistory(await readCommittedAudit(), [student], course).get(id) ?? [];
+    res.json({ data: records.map(record => ({ ...record, count: 1 })), revision: snapshot.revision });
   } catch (e) {
     next(e);
   }

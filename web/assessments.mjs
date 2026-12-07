@@ -84,6 +84,43 @@ function progress(exam) {
   }).filter(row => row.total));
 }
 
+function assessmentAverage(exam, classId, course, user, visible) {
+  const scores = cohort(exam, classId, course)
+    .filter(member => canSeeMember(member, user, visible))
+    .map(member => valueAt(exam, member.id, course))
+    .filter(value => typeof value === "number");
+  if (scores.length) return {
+    count: scores.length,
+    average: scores.reduce((sum, value) => sum + value, 0) / scores.length,
+  };
+}
+
+export function publishedClassTrend(state, classId, course, user, visible) {
+  return sortExams([...state.exams.values()].filter(exam => exam.published)).reverse().flatMap(exam => {
+    const summary = assessmentAverage(exam, classId, course, user, visible);
+    return summary ? [{
+      time: exam.date, exam: exam.title, count: summary.count, score: summary.average,
+    }] : [];
+  });
+}
+
+export function publishedClassOptions(state, user, visible) {
+  const classes = new Map();
+  for (const exam of sortExams([...state.exams.values()].filter(exam => exam.published))) {
+    for (const member of exam.members.values()) {
+      if (member.archived || !canSeeMember(member, user, visible)) continue;
+      const courses = memberCourses(member).filter(course => user.role === 0 || user.course === course);
+      if (!courses.length) continue;
+      const record = classes.get(member.classId) ?? {
+        id: member.classId, name: exam.classes.find(c => c.id === member.classId)?.name, courses: new Set(),
+      };
+      for (const course of courses) record.courses.add(course);
+      classes.set(member.classId, record);
+    }
+  }
+  return [...classes.values()].map(record => ({ ...record, courses: [...record.courses].sort() }));
+}
+
 export function assessmentProfiles(state, student, user) {
   return sortExams([...state.exams.values()]).flatMap(e => {
     const member = e.members.get(student.id);
@@ -210,10 +247,8 @@ export function mountAssessments(app, { rpc, readCommittedAudit, parseCSV }) {
       .filter(e => e.published && e.term === exam.term && e.category === exam.category))
       .flatMap(e => e.classes.flatMap(c => e.courses.flatMap(course => {
         if (ctx.user.role === 1 && ctx.user.course !== course) return [];
-        const values = cohort(e, c.id, course).filter(m => canSeeMember(m, ctx.user, ctx.visible))
-          .map(m => valueAt(e, m.id, course)).filter(v => typeof v === "number");
-        return values.length ? [{ id: e.id, title: e.title, date: e.date, classId: c.id, course,
-          count: values.length, average: values.reduce((sum, v) => sum + v, 0) / values.length }] : [];
+        const summary = assessmentAverage(e, c.id, course, ctx.user, ctx.visible);
+        return summary ? [{ id: e.id, title: e.title, date: e.date, classId: c.id, course, ...summary }] : [];
       })));
     res.json({ revision: ctx.snapshot.revision, data: { rows, groups, summaries } });
   }));

@@ -110,7 +110,7 @@ async function main() {
     await missing(0).waitFor();
     assert.deepEqual(await history(), [["期中", 86], ["期末", 95]]);
     const classTrend = await api("grade-trend?" + new URLSearchParams({ scope: "class", id: "0", course: "数学" }));
-    assert.deepEqual(classTrend.data.map(p => [p.score, p.count]), [[86, 1], [95, 1], [86.5, 2]]);
+    assert.deepEqual(classTrend.data, [], "独立录分和批量导入不能产生班级考试趋势");
     await openFirst();
     await form.getByLabel("录入方式").selectOption("new");
     await form.getByLabel("考试名称").fill("复测");
@@ -243,6 +243,10 @@ async function main() {
     await change(teacher, { ...request, kind: "grades", student: "002", value: "缓考" });
     await change(teacher, { ...request, kind: "submit" });
     await change(unsignedAdmin, { kind: "publish", id });
+    await teacherPage.getByRole("button", { name: "成绩趋势", exact: true }).click();
+    await teacherPage.getByLabel("范围").selectOption("class");
+    await teacherPage.getByText("目前只有一场可统计的考试，至少两场才会显示趋势。").waitFor();
+    assert.equal(await teacherPage.locator(".grade-trend polyline").count(), 0);
     assert.equal((await list(pupil)).length, 1);
     const publishedRadar = await (await pupil.request.get("/api/exam-radar?id=001")).json();
     assert.equal(publishedRadar.data.find(e => e.id === id).scores["数学"], 0);
@@ -253,6 +257,9 @@ async function main() {
     const secondId = (await list(teacher)).find(e => e.title === second.title).id;
     for (const [student, value] of [["001", 72], ["002", 97]])
       await change(teacher, { kind: "grades", id: secondId, classId: 0, student, value });
+    const classTrendQuery = "/api/grade-trend?scope=class&id=0&course=" + encodeURIComponent("数学");
+    const teacherClassTrend = async () => (await (await teacher.request.get(classTrendQuery)).json()).data;
+    assert.deepEqual((await teacherClassTrend()).map(p => [p.score, p.count]), [[86, 1]]);
     await change(teacher, { kind: "submit", id: secondId, classId: 0 });
     await change(unsignedAdmin, { kind: "publish", id: secondId });
     const exported = await (await managed(teacher, "export?id=" + id + "&classId=0")).text();
@@ -268,6 +275,13 @@ async function main() {
     const archived = await (await managed(teacher, "detail?id=" + id)).json();
     assert.equal(archived.data.rows.find(r => r.student === "001").classId, 0);
     assert.equal(archived.data.summaries.find(r => r.id === id).count, 1);
+    assert.deepEqual((await teacherClassTrend()).map(p => [p.exam, p.time, p.score, p.count]), [
+      ["函数专题小测", "2026-12-06", 86, 1],
+      ["函数综合小测", "2026-12-07", 84.5, 2],
+    ]);
+    await teacherPage.getByRole("button", { name: "刷新", exact: true }).click();
+    await teacherPage.locator(".grade-trend polyline").waitFor();
+    assert.equal(await teacherPage.locator(".grade-trend circle").count(), 2);
     await pupilPage.reload();
     await pupilPage.getByRole("button", { name: "打开导航" }).click();
     await pupilPage.getByRole("button", { name: "考核雷达图", exact: true }).click();

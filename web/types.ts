@@ -25,6 +25,7 @@ export interface ClassRecord {
   inactive: boolean;
 }
 export interface Snapshot {
+  publishedClasses?: { id: number; name: string; courses: string[] }[];
   rounds?: ExamRound[];
   students: Student[];
   classes: ClassRecord[];
