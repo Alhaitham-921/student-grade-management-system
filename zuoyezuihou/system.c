@@ -96,6 +96,42 @@ static void loadRecords(const char* path, void* records, size_t stride, int* cou
     }
     fclose(file); *count = n;
 }
+static void loadClassRecords(void) {
+    const char* path = "classes.dat";
+    FILE* file = fopen(path, "rb");
+    classCount = 0;
+    if (!file) { if (errno != ENOENT) dataError(path); return; }
+    int count;
+    if (fread(&count, sizeof(count), 1, file) != 1 || count < 0 || count > MAX_CLASSES ||
+        fseek(file, 0, SEEK_END) != 0) {
+        fclose(file); dataError(path); return;
+    }
+    const long bytes = ftell(file) - (long)sizeof(count);
+    const int legacyCapacities[] = {100, 250, MAX_STUDENTS};
+    int capacity = MAX_STUDENTS;
+    if (count > 0) {
+        for (size_t i = 0; i < sizeof(legacyCapacities) / sizeof(legacyCapacities[0]); ++i) {
+            const int candidate = legacyCapacities[i];
+            const long stride = CLASS_NAME_LEN + candidate * STU_NUM_LEN + (long)sizeof(int);
+            if (bytes == count * stride) { capacity = candidate; break; }
+        }
+    }
+    const long expected = count * (CLASS_NAME_LEN + capacity * STU_NUM_LEN + (long)sizeof(int));
+    if (bytes != expected || fseek(file, sizeof(count), SEEK_SET) != 0) {
+        fclose(file); dataError(path); return;
+    }
+    for (int i = 0; i < count; ++i) {
+        SchoolClass* record = &schoolClasses[i];
+        if (fread(record->name, 1, sizeof(record->name), file) != sizeof(record->name) ||
+            fread(record->members, STU_NUM_LEN, capacity, file) != (size_t)capacity ||
+            fread(&record->count, sizeof(record->count), 1, file) != 1 ||
+            record->count < 0 || record->count > capacity) {
+            fclose(file); dataError(path); return;
+        }
+    }
+    fclose(file);
+    classCount = count;
+}
 #define TERMINATED(x) (memchr((x), 0, sizeof(x)) != NULL)
 void loadAll(void) {
     if (storageLoad()) return;
@@ -182,7 +218,7 @@ void loadAll(void) {
         users[userCount++] = restored;
         printf("已恢复学号 %s 的缺失账号，初始密码为学号。\n", restored.username);
     }
-    loadRecords("classes.dat", schoolClasses, sizeof(SchoolClass), &classCount, MAX_CLASSES);
+    loadClassRecords();
     for (int i = 0; i < classCount; ++i) {
         SchoolClass* c = &schoolClasses[i];
         if (!TERMINATED(c->name) || !c->name[0] || c->count < 0 || c->count > MAX_STUDENTS) dataError("classes.dat");

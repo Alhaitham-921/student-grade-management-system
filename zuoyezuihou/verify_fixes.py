@@ -25,3 +25,8 @@ assert original=={p.name:p.read_bytes() for p in d.glob('*.dat')}
 assert 'old=111 new=T0001' in (active(d)/'audit.dat').read_text(encoding='utf-8')
 out=run(d,['2','111','teacher','111','teacher','111','teacher','4']);assert '教师菜单' not in out,out
 print('PASS: hashed UTF-8 DAT upgrade, teacher ID/name migration, preserved password and permission, old login rejected')
+d=directory('hashed-legacy-250');legacy_hashed(d,class_capacity=250)
+original=(d/'classes.dat').read_bytes()
+out=run(d,TEACHER+['1','1','001','88','11','3','001','001','1','4','4'])
+assert '平均分: 88.0' in out and (d/'classes.dat').read_bytes()==original,out
+print('PASS: raw class records written with the previous 250-student capacity')

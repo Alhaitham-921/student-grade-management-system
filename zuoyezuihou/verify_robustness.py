@@ -40,10 +40,14 @@ d=directory('capacity');seq=list(FIRST)
 for i in range(50):seq+=add_class(f'Class{i:02}')
 seq+=['2','3','1','7','4','6','4']
 out=run(d,seq);assert '班级数量已达上限' in out,out
-seq=list(ADMIN)
-for i in range(99):seq+=add_teacher(f'T{i+1:04}','TestTeacher','Math','secret')
-seq+=['2','2','1','5','4','6','4']
-out=run(d,seq);assert '用户数量已达上限' in out,out
+for start, stop in ((1, 121), (121, 241), (241, 350)):
+    seq=list(ADMIN)
+    for i in range(start, stop):
+        seq+=add_teacher(f'T{i:04}','TestTeacher','Math','secret')
+    out=run(d,seq+LOGOUT)
+    assert out.count('教师添加成功') == stop-start
+out=run(d,ADMIN+['2','2','1','5','4','6','4'])
+assert '用户数量已达上限' in out
 print('PASS: class and shared-user capacity boundaries')
 d=directory('empty-score');seed(d)
 f=d/'spaces.csv';f.write_text('001,Math,   \n',encoding='utf-8');before=business(d)

@@ -55,7 +55,7 @@ def legacy(d):
     student=text('1234',20)+text('张三',20)+b'\0'*(36*10+20*10)+struct.pack('<iif',0,0,0)
     (d/'students.dat').write_bytes(struct.pack('<i',1)+student)
 
-def legacy_hashed(d):
+def legacy_hashed(d, class_capacity=100):
     import hashlib
     def text(s,n):return s.encode('utf-8').ljust(n,b'\0')
     def user(login,password,role,course=''):
@@ -67,5 +67,5 @@ def legacy_hashed(d):
     (d/'users.dat').write_bytes(struct.pack('<i',3)+records)
     st=text('001',20)+text('中文名',20)+b'\0'*(36*10)+text('111',20)+b'\0'*(20*9)+struct.pack('<iif',1,0,0)
     (d/'students.dat').write_bytes(struct.pack('<i',1)+st)
-    school=text('A',60)+text('001',20)+b'\0'*(20*99)+struct.pack('<i',1)
+    school=text('A',60)+text('001',20)+b'\0'*(20*(class_capacity-1))+struct.pack('<i',1)
     (d/'classes.dat').write_bytes(struct.pack('<i',1)+school)

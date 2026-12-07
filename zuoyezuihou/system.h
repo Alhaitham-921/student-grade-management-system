@@ -5,8 +5,8 @@
 #include <stdlib.h>
 #include <string.h>
 
-#define MAX_USERS 300
-#define MAX_STUDENTS 250
+#define MAX_USERS 350
+#define MAX_STUDENTS 300
 #define MAX_COURSES 10
 #define MAX_TEACHERS_PER_STUDENT 10  // 每个学生最多分配10位教师
 #define STU_NUM_LEN 20

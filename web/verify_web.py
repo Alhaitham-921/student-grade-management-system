@@ -1,6 +1,6 @@
 """Non-destructive integration verification. Run ONLY against a fresh --Demo server."""
-import urllib.request,urllib.error,http.cookiejar,json
-BASE='http://127.0.0.1:3000/api/'
+import urllib.request,urllib.error,http.cookiejar,json,os
+BASE=f"http://127.0.0.1:{int(os.environ.get('SGMS_WEB_TEST_PORT', '3000'))}/api/"
 class Client:
  def __init__(self):
   self.http=urllib.request.build_opener(urllib.request.HTTPCookieProcessor(http.cookiejar.CookieJar()));self.csrf='';self.rev=1
@@ -41,8 +41,8 @@ a.call('snapshot');a.act('class',{'id':0,'name':'24级软件1班','inactive':Tru
 a.call('snapshot');a.act('class',{'id':0,'name':'24级软件1班','inactive':False})
 print('PASS: CSV BOM/CRLF/4 columns, error batch rejection, single-use confirmation, range bounds and inactive-class rules.')
 # Capacity uses synthetic students in this isolated Demo dataset only.
-a.call('snapshot');before=len(a.call('snapshot')['data']['students']);needed=250-before
+a.call('snapshot');before=len(a.call('snapshot')['data']['students']);needed=300-before
 for i in range(needed):a.act('student',{'id':'999'+str(i).zfill(6),'name':'测试学生','classId':0,'teachers':['T0002']})
 a.act('student',{'id':'999999999','name':'测试学生','classId':0,'teachers':['T0002']},True)
-assert len(a.call('snapshot')['data']['students'])==250
-print('PASS: 250-student capacity boundary rejects overflow without partial student creation.')
+assert len(a.call('snapshot')['data']['students'])==300
+print('PASS: 300-student capacity boundary rejects overflow without partial student creation.')
