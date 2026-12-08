@@ -207,10 +207,7 @@ form .actions > button {
 .filters select {
   max-width: 220px;
 }
-.filters .grade-scope {
-  flex: 0 1 100%;
-}
-.filters .grade-scope select {
+.filters .exam-select select {
   max-width: min(36rem, 100%);
 }
 .grade-scope-text {

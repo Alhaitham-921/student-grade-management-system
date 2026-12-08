@@ -136,6 +136,40 @@ export function gradingExams(state, user, visible) {
   });
 }
 
+export function queryExams(state, user) {
+  return sortExams([...state.exams.values()]).flatMap(exam => {
+    const member = exam.members.get(user.username);
+    if (user.role === 2 && (!exam.published || !member || member.archived)) return [];
+    const { id, title, date, classes, published } = exam;
+    const courses = user.role === 2 ? memberCourses(member) : exam.courses;
+    return [{ id, title, date, courses, classes, published }];
+  });
+}
+
+export function scopedAssessmentGrades(state, user, snapshot, id, course) {
+  const exam = state.exams.get(id);
+  if (!exam || !exam.courses.includes(course)) return;
+  const members = [...exam.members.values()].filter(member => memberCourses(member).includes(course));
+  const rows = members.map(member => ({
+    id: member.id, name: member.name, classId: member.classId, value: valueAt(exam, member.id, course),
+  }));
+  if (user.role === 2) {
+    const own = exam.members.get(user.username);
+    if (!exam.published || !own || own.archived || !memberCourses(own).includes(course)) return;
+    const classmates = new Set((snapshot.classRanking ?? []).map(member => member.id));
+    const cohort = rows.filter(row => row.classId === own.classId && !exam.members.get(row.id).archived);
+    const scores = cohort.map(row => row.value).filter(value => typeof value === "number").sort((a, b) => b - a);
+    return {
+      className: exam.classes.find(item => item.id === own.classId)?.name,
+      rankedCount: scores.length,
+      rows: cohort.filter(row => classmates.has(row.id)).map(row => ({
+        ...row, rank: typeof row.value === "number" ? scores.indexOf(row.value) + 1 : null,
+      })),
+    };
+  }
+  return { rows };
+}
+
 export function assessmentProfiles(state, student, user) {
   return sortExams([...state.exams.values()]).flatMap(e => {
     const member = e.members.get(student.id);
@@ -338,6 +372,7 @@ export function mountAssessments(app, { rpc, readCommittedAudit, parseCSV }) {
     for (const m of exam.members.values()) {
       if ((Number.isFinite(classId) && m.classId !== classId) || !canSeeMember(m, user, visible)) continue;
       for (const course of memberCourses(m)) {
+        if (req.query.course !== undefined && course !== req.query.course) continue;
         if (user.role === 1 && (course !== user.course || (!exam.published && !canWriteMember(m, user, visible)))) continue;
         if (template && !canWriteMember(m, user, visible)) continue;
         const row = [m.id, m.name, course, template ? "" : valueAt(exam, m.id, course) ?? "未录入"];

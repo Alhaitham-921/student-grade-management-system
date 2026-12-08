@@ -1,4 +1,4 @@
-import type { GradingExam } from "./assessment-types";
+import type { GradingExam, QueryExam } from "./assessment-types";
 
 export type Role = 0 | 1 | 2;
 export interface User {
@@ -28,6 +28,8 @@ export interface ClassRecord {
 }
 export interface Snapshot {
   gradingExams?: GradingExam[];
+  queryExams?: QueryExam[];
+  rankingRounds?: ExamRound[];
   publishedClasses?: { id: number; name: string; courses: string[] }[];
   rounds?: ExamRound[];
   students: Student[];

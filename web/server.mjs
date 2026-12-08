@@ -1,4 +1,4 @@
-import { mountAssessments, readAssessments, assessmentProfiles, publishedClassTrend, publishedClassOptions, gradingExams } from "./assessments.mjs";
+import { mountAssessments, readAssessments, assessmentProfiles, publishedClassTrend, publishedClassOptions, gradingExams, queryExams, scopedAssessmentGrades } from "./assessments.mjs";
 import { gradeHistory } from "./grade-history.mjs";
 import express from "express";
 import session from "express-session";
@@ -169,6 +169,12 @@ function courseHistory(log, students, course) {
   }
   return gradeHistory(log, current, course);
 }
+function roundGrades(log, students, course, roundId) {
+  return new Map([...courseHistory(log, students, course)].flatMap(([id, records]) => {
+    const result = records.find(record => record.roundId === roundId);
+    return result ? [[id, result.score]] : [];
+  }));
+}
 app.get("/api/snapshot", async (req, res, next) => {
   try {
     const user = req.session.user;
@@ -176,9 +182,10 @@ app.get("/api/snapshot", async (req, res, next) => {
     if (result.data) {
       const log = await readCommittedAudit();
       result.data.rounds = examRounds(log);
+      const assessments = readAssessments(log);
+      if (user.role !== 1) result.data.queryExams = queryExams(assessments, user);
       if (user.role !== 2) {
         const visible = new Map(result.data.students.map(student => [student.id, student]));
-        const assessments = readAssessments(log);
         result.data.publishedClasses = publishedClassOptions(assessments, user, visible);
         if (user.role === 1) result.data.gradingExams = gradingExams(assessments, user, visible);
       }
@@ -187,8 +194,51 @@ app.get("/api/snapshot", async (req, res, next) => {
         for (const student of result.data.students)
           student.roundScores = Object.fromEntries((histories.get(student.id) ?? []).filter(r => r.roundId).map(r => [r.roundId, r.score]));
       }
+      if (user.role === 2 && result.data.rounds.length) {
+        const own = result.data.students[0];
+        const byCourse = new Map((own?.grades ?? []).map(({ course }) => [
+          course, new Set(courseHistory(log, [own], course).get(own.id).map(record => record.roundId)),
+        ]));
+        result.data.rankingRounds = result.data.rounds.flatMap(round => {
+          const courses = round.courses.filter(course => byCourse.get(course)?.has(round.id));
+          return courses.length ? [{ ...round, courses }] : [];
+        });
+      }
     }
     res.json(result);
+  } catch (e) {
+    next(e);
+  }
+});
+app.get("/api/grade-scope", async (req, res, next) => {
+  try {
+    const { exam, course } = req.query;
+    const user = req.session.user;
+    if (user.role === 1) return res.status(403).json({ error: "请通过任教科目查看考试成绩" });
+    if (typeof exam !== "string" || typeof course !== "string" || !course)
+      return res.status(422).json({ error: "请选择科目和考试" });
+    const snapshot = await rpc("snapshot", user.username);
+    if (snapshot.error) return res.status(403).json(snapshot);
+    const log = await readCommittedAudit();
+    const round = examRounds(log).find(item => String(item.id) === exam && item.courses.includes(course));
+    let data;
+    if (round) {
+      const classId = snapshot.data.students[0]?.classId;
+      const members = user.role === 2 ? snapshot.data.classRanking ?? [] : snapshot.data.students;
+      const scores = roundGrades(log, members, course, round.id);
+      if (user.role === 0 || scores.has(user.username)) {
+        data = {
+          className: user.role === 2 ? snapshot.data.classes[0]?.name : undefined,
+          rows: members.map(member => ({
+            id: member.id, name: member.name, classId: member.classId ?? classId, value: scores.get(member.id) ?? null,
+          })),
+        };
+      }
+    } else {
+      data = scopedAssessmentGrades(readAssessments(log), user, snapshot.data, exam, course);
+    }
+    if (!data) return res.status(403).json({ error: "无法查看所选科目和考试的成绩" });
+    res.json({ data, revision: snapshot.revision });
   } catch (e) {
     next(e);
   }
@@ -415,6 +465,15 @@ app.get("/api/export", async (req, res, next) => {
       return res.status(403).json({ error: "无权导出" });
     const r = await rpc("snapshot", req.session.user.username);
     if (r.error) return res.status(403).json(r);
+    const { roundId, course } = req.query;
+    let scores;
+    if (roundId !== undefined) {
+      const log = await readCommittedAudit();
+      const round = examRounds(log).find(item => String(item.id) === roundId && item.courses.includes(course));
+      if (!round || (req.session.user.role === 1 && req.session.user.course !== course))
+        return res.status(422).json({ error: "请选择有效的考试和科目" });
+      scores = roundGrades(log, r.data.students, course, round.id);
+    }
     const esc = (v) => '"' + String(v).replaceAll('"', '""') + '"';
     let csv = "\uFEFF学号,科目,成绩\r\n",
       count = 0;
@@ -424,7 +483,9 @@ app.get("/api/export", async (req, res, next) => {
         s.classId !== Number(req.query.classId)
       )
         continue;
-      for (const g of s.grades) {
+      const grades = scores ? (scores.has(s.id) ? [{ course, score: scores.get(s.id) }] : []) : s.grades;
+      for (const g of grades) {
+        if (course !== undefined && g.course !== course) continue;
         if (req.session.user.role === 1 && g.course !== req.session.user.course)
           continue;
         csv += [s.id, g.course, g.score].map(esc).join(",") + "\r\n";

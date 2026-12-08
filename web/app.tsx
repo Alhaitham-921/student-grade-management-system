@@ -7,7 +7,7 @@ import { GradeTrend } from "./grade-trend";
 import React, { useState, useEffect } from "react";
 import { createRoot } from "react-dom/client";
 import type { User, Student, Snapshot, Result } from "./types";
-import type { GradingExam } from "./assessment-types";
+import type { GradingExam, ScopedGrades } from "./assessment-types";
 import "./style.css";
 let csrf = "";
 async function api<T>(url: string, body?: unknown): Promise<Result<T>> {
@@ -55,6 +55,8 @@ function App() {
     [query, setQuery] = useState(""),
     [cls, setCls] = useState(""),
     [course, setCourse] = useState(""),
+    [queryExamId, setQueryExamId] = useState(""),
+    [examReport, setExamReport] = useState<{ key: string; data?: ScopedGrades; error?: string }>(),
     [gradeScope, setGradeScope] = useState("auto"),
     [missingOnly, setMissingOnly] = useState(false),
     [index, setIndex] = useState(1),
@@ -131,8 +133,38 @@ function App() {
     data.classes.find((c) => c.id === id)?.name || "未分班";
   const selectedCourse = user?.role === 1 ? user.course : course;
   const courses = [
-    ...new Set(data.students.flatMap((s) => s.grades.map((g) => g.course))),
-  ];
+    ...new Set([
+      ...data.students.flatMap(s => s.grades.map(g => g.course)),
+      ...data.users.filter(u => u.role === 1).map(u => u.course),
+      ...(data.queryExams ?? []).flatMap(exam => exam.courses),
+      ...(data.rounds ?? []).flatMap(round => round.courses),
+    ]),
+  ].sort((a, b) => a.localeCompare(b, "zh-CN"));
+  const adminQuery = user?.role === 0 && page === "成绩查询";
+  const namedExams = (data.queryExams ?? []).filter(exam => exam.courses.includes(course));
+  const courseRounds = (data.rounds ?? []).filter(round => round.courses.includes(course));
+  const queryTargets = [
+    ...namedExams,
+    ...courseRounds.map(round => ({ id: String(round.id), title: round.type, date: round.date })),
+  ].sort((a, b) => b.date.localeCompare(a.date));
+  const queryTarget = adminQuery ? queryTargets.find(item => item.id === queryExamId) : undefined;
+  const queryAssessment = queryTarget && namedExams.find(item => item.id === queryTarget.id);
+  const queryRound = queryTarget && courseRounds.find(item => String(item.id) === queryTarget.id);
+  const examQuery = queryTarget ? new URLSearchParams({ exam: queryTarget.id, course }).toString() : "";
+  const reportKey = examQuery + ":" + rev;
+  const scopedReport = examQuery && examReport?.key === reportKey ? examReport : undefined;
+  useEffect(() => {
+    if (!examQuery) return;
+    let stale = false;
+    api<ScopedGrades>("grade-scope?" + examQuery)
+      .then(result => { if (!stale) setExamReport({ key: reportKey, data: result.data }); })
+      .catch(error => { if (!stale) setExamReport({ key: reportKey, error: String(error) }); });
+    return () => { stale = true; };
+  }, [examQuery, reportKey]);
+  const scopedRows = scopedReport?.data?.rows ?? [];
+  const scopedValues = new Map(scopedRows.map(row => [row.id, row.value]));
+  const waitingForExam = adminQuery && !!course && queryTargets.length > 0 && !queryTarget && queryExamId !== "0";
+  const showScopedGrades = !waitingForExam && (!queryTarget || !!scopedReport?.data);
   const scheduledTargets: GradeTarget[] = [
     ...(data.gradingExams ?? []).map(assessment => ({ id: assessment.id, date: assessment.date, title: assessment.title, assessment })),
     ...(data.rounds ?? []).filter(round => round.courses.includes(selectedCourse ?? ""))
@@ -167,11 +199,16 @@ function App() {
     ? defaultTarget ?? scheduledTargets.find(target => target.id === gradeScope) : undefined;
   const round = activeTarget?.round;
   const gradingExam = activeTarget?.assessment;
-  const classOptions = gradingExam ? gradingExam.classes
+  const classOptions = queryAssessment ? queryAssessment.classes.map(c => ({ ...c, inactive: false }))
+    : gradingExam ? gradingExam.classes
     .filter(c => Object.values(gradingExam.rows).some(row => row.classId === c.id))
     .map(c => ({ ...c, inactive: false })) : data.classes;
-  const matched = data.students.filter(s => matchesFilter(s, gradingExam));
-  const gradeValue = (s: Student) => gradingExam ? gradingExam.rows[s.id]?.value ?? null :
+  const roster: Student[] = queryAssessment
+    ? scopedRows.map(row => ({ id: row.id, name: row.name, classId: row.classId, grades: [], teachers: [] }))
+    : data.students;
+  const matched = roster.filter(s => matchesFilter(s, gradingExam));
+  const gradeValue = (s: Student) => queryTarget ? scopedValues.get(s.id) ?? null :
+    gradingExam ? gradingExam.rows[s.id]?.value ?? null :
     round ? s.roundScores?.[round.id] ?? null : s.grades.find(g => g.course === selectedCourse)?.score ?? null;
   const score = (s: Student) => {
     const value = gradeValue(s);
@@ -184,6 +221,13 @@ function App() {
   const gradeStudent = drawer?.op === "grade" ? data.students.find(s => s.id === drawer.value.id) : undefined;
   const drawerTarget = gradeStudent ? allTargets.find(target => target.id === drawer?.value.targetId) : undefined;
   const recordableRows = activeTarget ? rows.filter(s => canRecord(s, activeTarget)) : rows;
+  function openStudentDetail(student: Student) {
+    const exam = queryTarget ?? activeTarget;
+    const assessment = queryAssessment ?? gradingExam;
+    const label = assessment?.classes.find(c => c.id === gradeClassId(student, gradingExam))?.name ?? className(student.classId);
+    const scoped = exam ? { exam: gradeTargetLabel(exam), course: selectedCourse, score: gradeValue(student), className: label } : undefined;
+    setDrawer({ op: "detail", value: { ...student, scoped } });
+  }
   function openGrade(student: Student, targetId = activeTarget?.id ?? independentGrades.id, exam = "") {
     const selected = allTargets.find(target => target.id === targetId && canRecord(student, target));
     setError("");
@@ -304,8 +348,40 @@ function App() {
     );
   const filter = (
     <div className="filters">
+      {user.role !== 2 && page !== "学生管理" && (
+        <label>科目
+          {user.role === 1 ? <input aria-label="科目" disabled value={user.course} /> : (
+            <select aria-label="科目" value={course} onChange={(e) => {
+              setCourse(e.target.value);
+              setQueryExamId("");
+              setCls("");
+              setIndex(1);
+            }}>
+              <option value="">全部科目</option>
+              {courses.map(c => <option key={c}>{c}</option>)}
+            </select>
+          )}
+        </label>
+      )}
+      {adminQuery && (course && !queryTargets.length ? (
+        <div className="grade-scope-text">考试场次 <strong>本科目暂无可选考试</strong></div>
+      ) : (
+        <label className="exam-select">考试场次
+          <select aria-label="考试场次" value={queryTarget?.id ?? (queryExamId === "0" && course ? "0" : "")}
+            disabled={!course} onChange={e => {
+              setQueryExamId(e.target.value);
+              setCls("");
+              setIndex(1);
+            }}>
+            <option value="">{course ? "请选择考试" : "请先选择科目"}</option>
+            {queryTargets.map(target =>
+              <option key={target.id} value={target.id}>{gradeTargetLabel(target)}</option>)}
+            <option value="0">当前成绩（跨场次）</option>
+          </select>
+        </label>
+      ))}
       {page === "成绩管理" && (scheduledTargets.length ? (
-        <label className="grade-scope">考试场次
+        <label className="exam-select">考试场次
           <select aria-label="考试场次" title={gradeTargetLabel(activeTarget ?? independentGrades)}
             value={activeTarget?.id ?? independentGrades.id} onChange={e => {
             const next = scheduledTargets.find(target => target.id === e.target.value);
@@ -317,7 +393,7 @@ function App() {
               <option key={target.id} value={target.id}>{gradeTargetLabel(target)}</option>)}
           </select>
         </label>
-      ) : <div className="grade-scope grade-scope-text">考试场次 <strong>{independentGrades.title}</strong></div>)}
+      ) : <div className="grade-scope-text">考试场次 <strong>{independentGrades.title}</strong></div>)}
       <label>
         班级
         <select aria-label="班级"
@@ -336,21 +412,6 @@ function App() {
           ))}
         </select>
       </label>
-      {user.role !== 2 && page !== "学生管理" && (
-        <label>
-          科目
-          {user.role === 1 ? (
-            <input disabled value={user.course} />
-          ) : (
-            <select value={course} onChange={(e) => setCourse(e.target.value)}>
-              <option value="">全部科目</option>
-              {courses.map((c) => (
-                <option key={c}>{c}</option>
-              ))}
-            </select>
-          )}
-        </label>
-      )}
       <input
         aria-label="搜索学号或姓名"
         placeholder="搜索学号或姓名"
@@ -366,6 +427,7 @@ function App() {
           setQuery("");
           setCls("");
           setCourse("");
+          setQueryExamId("");
           setMissingOnly(false);
           setIndex(1);
         }}
@@ -425,6 +487,9 @@ function App() {
               setQuery("");
               setIndex(1);
               setGradeScope("auto");
+              setQueryExamId("");
+              setCourse("");
+              setExamReport(undefined);
               setUser(null);
               setData({ students: [], classes: [], users: [] });
             }}
@@ -528,19 +593,23 @@ function App() {
                   </label>}
                 </>
               )}
-              {showGradeDetails && user.role !== 2 && (
+              {showGradeDetails && user.role !== 2 && showScopedGrades && (
                 <button
                   className="secondary"
                   onClick={async () => {
                     try {
                       const params = new URLSearchParams(cls ? { classId: cls } : {});
-                      if (gradingExam) params.set("id", gradingExam.id);
-                      const route = gradingExam ? "/api/assessments/export" : "/api/export";
+                      const assessment = queryAssessment ?? gradingExam;
+                      const selectedRound = queryRound ?? round;
+                      if (selectedCourse) params.set("course", selectedCourse);
+                      if (assessment) params.set("id", assessment.id);
+                      if (selectedRound) params.set("roundId", String(selectedRound.id));
+                      const route = assessment ? "/api/assessments/export" : "/api/export";
                       const r = await fetch(params.size ? route + "?" + params : route);
                       if (!r.ok) throw Error("导出失败");
                       const a = document.createElement("a");
                       a.href = URL.createObjectURL(await r.blob());
-                      a.download = gradingExam ? "考试成绩.csv" : "成绩.csv";
+                      a.download = queryTarget || activeTarget ? "考试成绩.csv" : "当前成绩.csv";
                       a.click();
                       URL.revokeObjectURL(a.href);
                     } catch (e) {
@@ -548,7 +617,7 @@ function App() {
                     }
                   }}
                 >
-                  {round ? "导出日常成绩 CSV" : "导出 CSV"}
+                  导出 CSV
                 </button>
               )}
               <button
@@ -706,11 +775,18 @@ function App() {
               {isGradePage && gradeView === "trend" && <GradeTrend data={data} user={user} revision={rev} />}
               {isGradePage && gradeView === "radar" && <ExamRadar data={data} user={user} revision={rev}
                 manage={() => changePage("考试管理")} />}
-              {isGradePage && gradeView === "ranking" && <ClassRanking data={data} username={user.username} />}
+              {isGradePage && gradeView === "ranking" && <ClassRanking data={data} username={user.username} revision={rev} api={api} />}
               {isGradePage && (gradeView === "distribution" || gradeView === "averages") &&
                 <AssessmentWorkspace data={data} user={user} revision={rev} api={api} refresh={refresh} chart={gradeView} />}
               {(studentTable || stats) && filter}
-              {studentTable && (
+              {(studentTable || stats) && adminQuery && queryTarget && !scopedReport &&
+                <p role="status">正在读取考试成绩…</p>}
+              {(studentTable || stats) && adminQuery && scopedReport?.error &&
+                <p className="error" role="alert">{scopedReport.error}</p>}
+              {showGradeDetails && adminQuery && waitingForExam && <p>请选择本科目的考试，或切换到当前成绩。</p>}
+              {showGradeDetails && adminQuery && !queryTarget && !waitingForExam &&
+                <p className="grade-entry-course">当前成绩取自学生档案，同科分数也可能来自不同场次。</p>}
+              {studentTable && showScopedGrades && (
                 <>
                   {user.role === 1 && (
                     <div className="summary">
@@ -764,15 +840,13 @@ function App() {
                             <td>
                               <button
                                 className="link"
-                                onClick={() =>
-                                  setDrawer({ op: "detail", value: s })
-                                }
+                                onClick={() => openStudentDetail(s)}
                               >
                                 {s.name}
                               </button>
                             </td>
-                            <td>{gradingExam
-                              ? gradingExam.classes.find(c => c.id === gradeClassId(s, gradingExam))?.name
+                            <td>{(queryAssessment ?? gradingExam)
+                              ? (queryAssessment ?? gradingExam)?.classes.find(c => c.id === gradeClassId(s, gradingExam))?.name
                               : className(s.classId)}</td>
                             <td>
                               {page === "学生管理" ? (
@@ -829,9 +903,7 @@ function App() {
                                 ) : (
                                   <button
                                     className="link"
-                                    onClick={() =>
-                                      setDrawer({ op: "detail", value: s })
-                                    }
+                                    onClick={() => openStudentDetail(s)}
                                   >
                                     查看
                                   </button>
@@ -874,7 +946,9 @@ function App() {
                 <>
                   {!selectedCourse ? (
                     <p>请选择统计科目。</p>
-                  ) : (
+                  ) : !(queryTarget || activeTarget) ? (
+                    <p>请选择本科目的一场考试查看统计和排名。</p>
+                  ) : showScopedGrades && (
                     (() => {
                       const valid = matched
                           .filter((s) => score(s) !== null)
@@ -1109,7 +1183,11 @@ function App() {
                 <p>
                   {drawer.value.id}　{drawer.value.name}
                 </p>
-                <p>{className(drawer.value.classId)}</p>
+                <p>{drawer.value.scoped?.className ?? className(drawer.value.classId)}</p>
+                {drawer.value.scoped ? <>
+                  <p>{drawer.value.scoped.exam}</p>
+                  <p>{drawer.value.scoped.course}：{drawer.value.scoped.score ?? "未录入"}</p>
+                </> : <>
                 {drawer.value.grades.map((g: any) => (
                   <p key={g.course}>
                     {g.course}：{g.score}
@@ -1127,6 +1205,7 @@ function App() {
                     : "--"}
                 </p>
                 <small>未录入成绩不计入平均分。</small>
+                </>}
               </>
             ) : drawer.op === "audit" ? (
               <pre>{drawer.value}</pre>

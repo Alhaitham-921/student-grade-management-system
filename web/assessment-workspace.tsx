@@ -172,8 +172,12 @@ export function AssessmentWorkspace({ data, user, revision, api, refresh, showRa
   const [error, setError] = useState("");
   const [notice, setNotice] = useState("");
   const [reload, setReload] = useState(0);
-  const terms = [...new Set(index.exams.map(e => e.term))];
-  const exams = index.exams.filter(e => (!term || e.term === term) && (!category || e.category === category));
+  const course = user.role === 1 ? user.course : courseSelection;
+  const courses = [...new Set(index.exams.flatMap(exam => exam.courses))].sort((a, b) => a.localeCompare(b, "zh-CN"));
+  const subjectExams = index.exams.filter(e => !course || e.courses.includes(course));
+  const terms = [...new Set(subjectExams.map(e => e.term))];
+  const exams = chart && !course ? [] :
+    subjectExams.filter(e => (!term || e.term === term) && (!category || e.category === category));
   const exam = exams.find(e => e.id === selection) ?? exams[0];
   const id = exam?.id;
   useEffect(() => {
@@ -195,7 +199,6 @@ export function AssessmentWorkspace({ data, user, revision, api, refresh, showRa
   const teacherClasses = exam?.classes.filter(c => groups.some(g => g.classId === c.id)) ?? [];
   const classes = user.role === 1 ? teacherClasses : exam?.classes ?? [];
   const classId = classes.some(c => c.id === classSelection) ? classSelection : classes[0]?.id;
-  const course = user.role === 1 ? user.course : exam?.courses.includes(courseSelection) ? courseSelection : exam?.courses[0];
   const rows = reportData?.rows.filter(r => user.role === 2 || (r.classId === classId && r.course === course)) ?? [];
   const ranked = rows.map(r => sortable(r.value)).filter(v => v >= 0).sort((a, b) => b - a);
   const writable = rows.filter(r => r.writable);
@@ -210,27 +213,38 @@ export function AssessmentWorkspace({ data, user, revision, api, refresh, showRa
       setNotice("已保存"); await saved(); return true;
     } catch (e) { setError(String(e)); return false; } finally { setBusy(false); }
   }
-  const exportParams = { id: id ?? "", classId: String(classId ?? "") };
+  const exportParams = { id: id ?? "", classId: String(classId ?? ""), ...(course ? { course } : {}) };
   const examFilters = <div className="filters">
+        {user.role === 0 && <label>科目<select aria-label="科目" value={course} onChange={e => {
+          setCourse(e.target.value);
+          setSelection("");
+          setTerm("");
+          setCategory("");
+          setClass(undefined);
+        }}>
+          <option value="">{chart ? "请选择科目" : "全部科目"}</option>
+          {courses.map(name => <option key={name}>{name}</option>)}
+        </select></label>}
+        {user.role === 1 && <label>科目<input disabled value={course} /></label>}
         <label>学期<select aria-label="学期筛选" value={term} onChange={e => setTerm(e.target.value)}>
           <option value="">全部学期</option>{terms.map(t => <option key={t}>{t}</option>)}</select></label>
         <label>分类<select aria-label="分类筛选" value={category} onChange={e => setCategory(e.target.value)}>
-          <option value="">全部分类</option>{[...new Set(index.exams.map(e => e.category))].map(c => <option key={c}>{c}</option>)}</select></label>
-        <label>考试<select aria-label="选择考试" value={id ?? ""} onChange={e => setSelection(e.target.value)}>
-          {exams.length ? exams.map(e => <option key={e.id} value={e.id}>{e.date} · {e.title}</option>) : <option value="">暂无考试</option>}
+          <option value="">全部分类</option>{[...new Set(subjectExams.map(e => e.category))].map(c => <option key={c}>{c}</option>)}</select></label>
+        <label className="exam-select">考试<select aria-label="选择考试" value={id ?? ""} disabled={!exams.length} onChange={e => setSelection(e.target.value)}>
+          {exams.length ? exams.map(e => <option key={e.id} value={e.id}>{e.title} · {e.date}</option>)
+            : <option value="">{chart && !course ? "请先选择科目" : "暂无考试"}</option>}
         </select></label>
       </div>;
   const classCourseFilters = <>
     <label>考试时班级<select aria-label="考试时班级" value={classId ?? ""} onChange={e => setClass(Number(e.target.value))}>
       {classes.map(c => <option key={c.id} value={c.id}>{c.name}</option>)}</select></label>
-    {user.role === 0 && <label>科目<select aria-label="统计科目" value={course} onChange={e => setCourse(e.target.value)}>
-      {exam?.courses.map(c => <option key={c}>{c}</option>)}</select></label>}
   </>;
   if (chart) {
     const averages = reportData?.summaries.filter(r => r.classId === classId && r.course === course) ?? [];
     return <>
       {error && <p className="error" role="alert">{error}</p>}
       {examFilters}
+      {!course && <p>请选择科目后查看考试统计。</p>}
       {reportData && <div className="filters">{classCourseFilters}</div>}
       {exam && !reportData && !error && <p role="status">正在读取考试成绩…</p>}
       {reportData && (chart === "distribution" ? (
@@ -275,7 +289,7 @@ export function AssessmentWorkspace({ data, user, revision, api, refresh, showRa
         {!exam.published && <button className="assessment-publish" disabled={busy || !groups.length || groups.some(g => !g.submitted || g.done !== g.total)}
           onClick={() => { if (window.confirm("发布后学生即可查询本轮成绩。确认发布？")) void change({ kind: "publish", id }); }}>发布成绩</button>}
       </section>}
-      {user.role !== 2 && <section className="panel assessment-tools">
+      {user.role !== 2 && course && <section className="panel assessment-tools">
         <h2>班级成绩</h2>
         <div className="filters">
           {classCourseFilters}
@@ -290,14 +304,14 @@ export function AssessmentWorkspace({ data, user, revision, api, refresh, showRa
         {user.role === 1 && group && !exam.published && !group.submitted &&
           <button disabled={busy || group.done !== group.total} onClick={() => void change({ kind: "submit", id, classId })}>提交本班本科成绩</button>}
       </section>}
-      <section className="panel">
+      {(user.role === 2 || course) ? <section className="panel">
         <h2>{user.role === 2 ? "各科成绩与复核" : "成绩明细"}</h2>
         <div className="table"><table><thead><tr>{user.role !== 2 && <><th>学号</th><th>姓名</th></>}<th>科目</th><th>成绩</th>{user.role !== 2 && <th>名次</th>}<th>复核</th></tr></thead>
           <tbody>{rows.map(r => <tr key={r.student + ":" + r.course}>{user.role !== 2 && <><td>{r.student}</td><td>{r.name}</td></>}
             <td>{r.course}</td><td>{assessmentValue(r.value)}</td>{user.role !== 2 && <td>{sortable(r.value) >= 0 ? ranked.indexOf(sortable(r.value)) + 1 : "—"}</td>}<td>
               {exam.published && <ReviewForm exam={exam} row={r} user={user} busy={busy} change={change} />}
             </td></tr>)}</tbody></table></div>
-      </section>
+      </section> : <p>请选择科目后查看本场成绩明细。</p>}
     </>}
   </>;
 }

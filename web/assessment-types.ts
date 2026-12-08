@@ -12,6 +12,12 @@ export interface AssessmentGroup { classId: number; course: string; total: numbe
 export interface AssessmentSummary { id: string; title: string; date: string; classId: number; course: string; count: number; average: number }
 export interface AssessmentDetail { rows: AssessmentRow[]; groups: AssessmentGroup[]; summaries: AssessmentSummary[] }
 export interface AssessmentIndex { exams: Assessment[]; categories: string[] }
+export type QueryExam = Pick<Assessment, "id" | "title" | "date" | "courses" | "classes" | "published">;
+export interface ScopedGrades {
+  className?: string;
+  rankedCount?: number;
+  rows: { id: string; name: string; classId: number; value: AssessmentValue; rank?: number | null }[];
+}
 export interface GradingExam extends Pick<Assessment, "id" | "title" | "date" | "classes" | "published"> {
   rows: Record<string, { classId: number; value: AssessmentValue; locked: boolean }>;
 }
