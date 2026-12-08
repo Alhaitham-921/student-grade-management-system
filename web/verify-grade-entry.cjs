@@ -69,6 +69,8 @@ async function main() {
     await page.getByRole("button", { name: "登录" }).click();
     const missing = count => page.getByRole("button", { name: "未录入 " + count, exact: true });
     await page.getByLabel("班级", { exact: true }).selectOption("0");
+    await page.getByText("日常成绩 / 独立考试", { exact: true }).waitFor();
+    assert.equal(await page.getByLabel("考试场次", { exact: true }).count(), 0);
     await missing(2).click();
     await page.getByRole("button", { name: "录入 / 修改", exact: true }).first().click();
     const form = page.getByRole("dialog");
@@ -297,6 +299,17 @@ async function main() {
     await entryPage.goto("/");
     const gradeScope = entryPage.getByLabel("考试场次", { exact: true });
     await gradeScope.locator('option[value="' + secondId + '"]').waitFor({ state: "attached" });
+    assert.equal(await gradeScope.inputValue(), secondId);
+    assert.match(await gradeScope.locator("option:checked").textContent(), /^函数综合小测 · /);
+    assert.match(await gradeScope.locator('option[value="' + id + '"]').textContent(), /^函数专题小测 · /);
+    await gradeScope.selectOption(id);
+    await entryPage.getByRole("button", { name: "未录入 0", exact: true }).waitFor();
+    await gradeScope.selectOption(secondId);
+    await entryPage.getByRole("button", { name: "未录入 2", exact: true }).waitFor();
+    const examExport = entryPage.waitForResponse(response => new URL(response.url()).pathname === "/api/assessments/export");
+    await entryPage.getByRole("button", { name: "导出 CSV", exact: true }).click();
+    assert.match(await (await examExport).text(), /"函数综合小测"/);
+    await entryPage.getByRole("region", { name: "成绩查询面板" }).screenshot({ path: path.join(data, "named-exam-scope.png") });
     await entryPage.getByRole("row").filter({ hasText: "001" }).getByRole("button", { name: "录入 / 修改" }).click();
     const entryForm = entryPage.getByRole("dialog");
     const targetExam = entryForm.getByLabel("考试场次", { exact: true });

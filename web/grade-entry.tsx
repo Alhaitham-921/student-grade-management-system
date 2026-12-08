@@ -15,6 +15,8 @@ export interface GradeTarget {
   assessment?: GradingExam;
 }
 
+export const gradeTargetLabel = ({ title, date }: GradeTarget) => date ? title + " · " + date : title;
+
 export function GradeEntry({ target, targets, student, choices, onSelect, course, revision, initialExam, busy, onSave }: {
   target: GradeTarget; targets: GradeTarget[]; choices: Student[];
   onSelect: (student: Student, targetId: string, exam: string) => void;
@@ -64,13 +66,14 @@ export function GradeEntry({ target, targets, student, choices, onSelect, course
       if (next) onSelect(next, target.id, exam);
     }}>{choices.map(s => <option key={s.id} value={s.id}>{s.name} · {s.id}</option>)}</select></label>
     <p className="grade-entry-course">任教科目 · {course}</p>
-    <label>考试场次<select aria-label="考试场次" value={target.id} disabled={busy}
+    {targets.length > 1 ? <label>考试场次<select aria-label="考试场次" title={gradeTargetLabel(target)}
+      value={target.id} disabled={busy}
       onChange={e => onSelect(student, e.target.value, exam)}>
       {targets.map(item => <option key={item.id} value={item.id}>
-        {item.date ? item.date + " · " : ""}{item.title}
+        {gradeTargetLabel(item)}
         {item.assessment?.published ? "（已发布）" : ""}
       </option>)}
-    </select></label>
+    </select></label> : <p className="grade-entry-scope">考试场次 <strong>{gradeTargetLabel(target)}</strong></p>}
     {!assessment && !round && <label>录入方式<select value={mode} onChange={event => {
       setMode(event.target.value); setScore(""); setRecord(undefined); setError("");
     }}>

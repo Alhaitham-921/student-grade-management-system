@@ -1,6 +1,6 @@
 import { AssessmentWorkspace } from "./assessment-workspace";
 import { ExamRadar } from "./exam-radar";
-import { GradeEntry, type GradeInput, type GradeTarget } from "./grade-entry";
+import { GradeEntry, gradeTargetLabel, type GradeInput, type GradeTarget } from "./grade-entry";
 import { BookIcon, Status, MyScores } from "./components";
 import { ClassRanking } from "./class-ranking";
 import { GradeTrend } from "./grade-trend";
@@ -138,17 +138,38 @@ function App() {
     ...(data.rounds ?? []).filter(round => round.courses.includes(selectedCourse ?? ""))
       .map(round => ({ id: String(round.id), date: round.date, title: round.type, round })),
   ].sort((a, b) => b.date.localeCompare(a.date));
-  const activeTarget = page === "成绩管理" ? scheduledTargets.find(target => target.id === gradeScope) : undefined;
-  const round = activeTarget?.round;
-  const gradingExam = activeTarget?.assessment;
-  const classOptions = gradingExam ? gradingExam.classes
-    .filter(c => Object.values(gradingExam.rows).some(row => row.classId === c.id))
-    .map(c => ({ ...c, inactive: false })) : data.classes;
   const gradeClassId = (s: Student, exam?: GradingExam) => exam ? exam.rows[s.id]?.classId : s.classId;
   const matchesFilter = (s: Student, exam?: GradingExam) =>
       (!exam || !!exam.rows[s.id]) &&
       (!cls || String(gradeClassId(s, exam)) === cls) &&
       (!query || s.id.includes(query) || s.name.includes(query));
+  const canRecord = (student: Student, target: GradeTarget) => {
+    const row = target.assessment?.rows[student.id];
+    return !target.assessment || !!row && !row.locked;
+  };
+  const today = new Date().toLocaleDateString("sv-SE");
+  const needsScore = (student: Student, target: GradeTarget) => target.assessment
+    ? target.assessment.rows[student.id]?.value === null
+    : target.round && student.roundScores?.[target.round.id] === undefined &&
+      !data.classes.find(c => c.id === student.classId)?.inactive;
+  const heldTargets = scheduledTargets.filter(target => target.date! <= today);
+  const defaultTarget = page === "成绩管理" && gradeScope === "auto"
+    ? heldTargets.find(target => !target.assessment?.published && data.students.some(s =>
+      matchesFilter(s, target.assessment) && needsScore(s, target) && canRecord(s, target)))
+      ?? heldTargets[0] ?? scheduledTargets.at(-1)
+    : undefined;
+  const defaultTargetId = defaultTarget?.id;
+  useEffect(() => {
+    if (defaultTargetId) setGradeScope(scope => scope === "auto" ? defaultTargetId : scope);
+  }, [defaultTargetId]);
+
+  const activeTarget = page === "成绩管理"
+    ? defaultTarget ?? scheduledTargets.find(target => target.id === gradeScope) : undefined;
+  const round = activeTarget?.round;
+  const gradingExam = activeTarget?.assessment;
+  const classOptions = gradingExam ? gradingExam.classes
+    .filter(c => Object.values(gradingExam.rows).some(row => row.classId === c.id))
+    .map(c => ({ ...c, inactive: false })) : data.classes;
   const matched = data.students.filter(s => matchesFilter(s, gradingExam));
   const gradeValue = (s: Student) => gradingExam ? gradingExam.rows[s.id]?.value ?? null :
     round ? s.roundScores?.[round.id] ?? null : s.grades.find(g => g.course === selectedCourse)?.score ?? null;
@@ -159,28 +180,12 @@ function App() {
   const missing = matched.filter(s => gradeValue(s) === null);
   const rows = missingOnly && page === "成绩管理" ? missing : matched;
   const tablePage = Math.min(index, Math.max(1, Math.ceil(rows.length / 10)));
-  const canRecord = (student: Student, target: GradeTarget) => {
-    const row = target.assessment?.rows[student.id];
-    return !target.assessment || !!row && !row.locked;
-  };
-  const today = new Date().toLocaleDateString("sv-SE");
-  const pendingTargets = scheduledTargets.filter(target => target.date! <= today && !target.assessment?.published);
-  const needsScore = (student: Student, target: GradeTarget) => target.assessment
-    ? target.assessment.rows[student.id]?.value === null
-    : target.round && student.roundScores?.[target.round.id] === undefined &&
-      !data.classes.find(c => c.id === student.classId)?.inactive;
-  const canFill = (student: Student, target: GradeTarget) =>
-    matchesFilter(student, target.assessment) && needsScore(student, target) && canRecord(student, target);
-  const nextPendingTarget = page === "成绩管理" && gradeScope === "auto"
-    ? pendingTargets.find(target => matched.some(s => canFill(s, target))) : undefined;
-  const allTargets = [independentGrades, ...scheduledTargets];
+  const allTargets = [...scheduledTargets, independentGrades];
   const gradeStudent = drawer?.op === "grade" ? data.students.find(s => s.id === drawer.value.id) : undefined;
   const drawerTarget = gradeStudent ? allTargets.find(target => target.id === drawer?.value.targetId) : undefined;
   const recordableRows = activeTarget ? rows.filter(s => canRecord(s, activeTarget)) : rows;
-  function openGrade(student: Student, targetId = gradeScope, exam = "") {
-    const selected = targetId === "auto"
-      ? pendingTargets.find(target => canFill(student, target))
-      : allTargets.find(target => target.id === targetId && canRecord(student, target));
+  function openGrade(student: Student, targetId = activeTarget?.id ?? independentGrades.id, exam = "") {
+    const selected = allTargets.find(target => target.id === targetId && canRecord(student, target));
     setError("");
     setDrawer({ op: "grade", value: { id: student.id, targetId: selected?.id ?? independentGrades.id, exam } });
   }
@@ -299,18 +304,20 @@ function App() {
     );
   const filter = (
     <div className="filters">
-      {page === "成绩管理" && <label>考试场次
-          <select aria-label="考试场次" value={activeTarget?.id ?? (gradeScope === "0" ? "0" : "auto")} onChange={e => {
+      {page === "成绩管理" && (scheduledTargets.length ? (
+        <label className="grade-scope">考试场次
+          <select aria-label="考试场次" title={gradeTargetLabel(activeTarget ?? independentGrades)}
+            value={activeTarget?.id ?? independentGrades.id} onChange={e => {
             const next = scheduledTargets.find(target => target.id === e.target.value);
             if (next?.assessment && cls && !Object.values(next.assessment.rows).some(row => String(row.classId) === cls)) setCls("");
             setGradeScope(e.target.value);
             setIndex(1);
           }}>
-            <option value="auto">日常成绩（补录时匹配场次）</option>
-            <option value={0}>日常成绩 / 独立考试</option>
-            {scheduledTargets.map(target =>
-              <option key={target.id} value={target.id}>{target.date} · {target.title}</option>)}
-          </select></label>}
+            {allTargets.map(target =>
+              <option key={target.id} value={target.id}>{gradeTargetLabel(target)}</option>)}
+          </select>
+        </label>
+      ) : <div className="grade-scope grade-scope-text">考试场次 <strong>{independentGrades.title}</strong></div>)}
       <label>
         班级
         <select aria-label="班级"
@@ -495,11 +502,8 @@ function App() {
               )}
               {page === "成绩管理" && showGradeDetails && (
                 <>
-                  <button disabled={!recordableRows.length} onClick={() => {
-                    const pending = nextPendingTarget && recordableRows.find(s => canFill(s, nextPendingTarget));
-                    if (pending) openGrade(pending, nextPendingTarget?.id);
-                    else openGrade(recordableRows.find(s => gradeValue(s) === null) ?? recordableRows[0]);
-                  }}>
+                  <button disabled={!recordableRows.length}
+                    onClick={() => openGrade(recordableRows.find(s => gradeValue(s) === null) ?? recordableRows[0])}>
                     录入成绩
                   </button>
                   {!activeTarget && <label className="fileButton">
@@ -529,13 +533,14 @@ function App() {
                   className="secondary"
                   onClick={async () => {
                     try {
-                      const r = await fetch(
-                        "/api/export" + (cls ? "?classId=" + cls : ""),
-                      );
+                      const params = new URLSearchParams(cls ? { classId: cls } : {});
+                      if (gradingExam) params.set("id", gradingExam.id);
+                      const route = gradingExam ? "/api/assessments/export" : "/api/export";
+                      const r = await fetch(params.size ? route + "?" + params : route);
                       if (!r.ok) throw Error("导出失败");
                       const a = document.createElement("a");
                       a.href = URL.createObjectURL(await r.blob());
-                      a.download = "成绩.csv";
+                      a.download = gradingExam ? "考试成绩.csv" : "成绩.csv";
                       a.click();
                       URL.revokeObjectURL(a.href);
                     } catch (e) {
@@ -543,7 +548,7 @@ function App() {
                     }
                   }}
                 >
-                  导出 CSV
+                  {round ? "导出日常成绩 CSV" : "导出 CSV"}
                 </button>
               )}
               <button
@@ -722,7 +727,6 @@ function App() {
                       <div>
                         {page === "成绩管理" ? <button className="missing-filter" aria-pressed={missingOnly}
                           onClick={() => {
-                            if (!missingOnly && nextPendingTarget) setGradeScope(nextPendingTarget.id);
                             setMissingOnly(!missingOnly);
                             setIndex(1);
                           }}>
