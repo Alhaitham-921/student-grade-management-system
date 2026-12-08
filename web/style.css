@@ -189,8 +189,17 @@ p {
 }
 .filters label {
   display: flex;
+  min-width: 0;
   align-items: center;
   gap: 10px;
+}
+.filters label,
+form.filters > button,
+form .actions > button {
+  margin: 0;
+}
+.filters :is(select, button, input:not([type="checkbox"])) {
+  min-height: 40px;
 }
 .filters input {
   max-width: 280px;
@@ -378,6 +387,7 @@ form button {
 fieldset {
   border: 1px solid #d5dfeb;
   border-radius: 6px;
+  min-width: 0;
   margin-bottom: 24px;
 }
 .drawer .check {
@@ -534,9 +544,12 @@ main:has(.summary) .table td {
 }
 .table tbody tr.own-rank { background: #e4effb; font-weight: 700; }
 
-.missing-filter { background: transparent; color: inherit; padding: 3px 8px; text-align: left; }
-.missing-filter[aria-pressed=true] { background: #e8efff; color: #214da2; }
-.grade-buttons { display: flex; flex-wrap: wrap; gap: 8px; border: 0; padding: 0; }
+.missing-filter { display: block; background: transparent; color: #64748b; font-size: .8333em; line-height: 1.7; padding: 0; border: 0; text-align: left; }
+.missing-filter strong { line-height: normal; }
+.missing-filter[aria-pressed=true] { color: #214da2; box-shadow: 0 0 0 4px #e8efff; background: #e8efff; }
+.grade-entry-course { color: #64748b; margin: -10px 0 18px; }
+.grade-buttons { display: flex; flex-wrap: wrap; gap: 8px; border: 0; margin: 0; padding: 0; }
+.grade-buttons > button { margin: 0; }
 .drawer:has(.csv-table) { width: min(790px, 100%); }
 .csv-table { overflow-x: auto; margin: 1rem 0; }
 .csv-table th, .csv-table td { white-space: nowrap; }
@@ -545,7 +558,6 @@ main:has(.summary) .table td {
 .exam-radar details { margin-bottom: 1.4rem; }
 .exam-radar summary { cursor: pointer; color: #244a73; font-weight: 600; }
 .exam-radar details form { margin-top: 1rem; }
-.round-picker { display: flex; gap: .8rem; align-items: center; margin: 0 0 1rem; }
 .radar-layout { display: grid; grid-template-columns: minmax(0, 3fr) minmax(12rem, 2fr); align-items: center; gap: 1.25rem; }
 .radar-layout svg { width: 100%; color: #233957; }
 .radar-layout text { fill: currentColor; font-size: 12px; }
@@ -573,11 +585,16 @@ main:has(.summary) .table td {
 .assessment-setup details + details { border-top: 1px solid #d5dfeb; padding-top: 12px; margin-top: 12px; }
 .assessment-setup summary, .assessment-tools summary, .assessment-review + details summary { color: #244a73; cursor: pointer; font-weight: 600; }
 .assessment-tools details { margin-block: 14px; }
-.assessment-fields { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 6px 20px; max-width: 680px; }
+.assessment-fields { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 18px 20px; max-width: 680px; margin-bottom: 20px; }
 .assessment-setup form, .assessment-tools form { margin-top: 15px; }
+.assessment-setup form.filters { margin-bottom: 0; }
 .assessment-tools form { max-width: 540px; }
-.assessment-checks, .assessment-inline { display: flex; flex-wrap: wrap; gap: 12px; }
+.assessment-checks { display: flex; flex-wrap: wrap; gap: 10px 16px; }
+.assessment-inline { display: flex; flex-wrap: wrap; align-items: flex-end; gap: 12px; margin-bottom: 22px; }
+.assessment-fields > label, .assessment-inline > label, .assessment-checks > label { margin: 0; min-width: 0; }
+.assessment-inline > label { flex: 1 1 9rem; }
 .assessment-checks label, form .assessment-check { display: flex; align-items: center; gap: 6px; }
+.assessment-checks input, .assessment-check input { margin: 0; }
 .assessment-publish { margin-top: 16px; }
 .assessment-review p { white-space: normal; margin-block: 0 4px; overflow-wrap: anywhere; min-width: 10em; }
 .radar-shape .radar-comparison { fill: none; stroke: #167471; stroke-dasharray: 5 4; }

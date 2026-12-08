@@ -63,7 +63,7 @@ function valueFrom(form: FormData) {
 
 function GradeForm({ exam, rows, busy, change }: { exam: Assessment; rows: AssessmentRow[]; busy: boolean; change: Change }) {
   const [choice, setChoice] = useState("");
-  const row = rows.find(r => r.student === choice) ?? rows[0];
+  const row = rows.find(r => r.student === choice) ?? rows.find(r => r.value === null) ?? rows[0];
   if (!row) return null;
   return <details><summary>录入或更正单个学生</summary>
     <form onSubmit={async e => {

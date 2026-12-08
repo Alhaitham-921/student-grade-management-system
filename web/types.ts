@@ -1,3 +1,5 @@
+import type { GradingExam } from "./assessment-types";
+
 export type Role = 0 | 1 | 2;
 export interface User {
   username: string;
@@ -25,6 +27,7 @@ export interface ClassRecord {
   inactive: boolean;
 }
 export interface Snapshot {
+  gradingExams?: GradingExam[];
   publishedClasses?: { id: number; name: string; courses: string[] }[];
   rounds?: ExamRound[];
   students: Student[];

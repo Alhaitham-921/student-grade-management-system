@@ -1,12 +1,13 @@
 import { AssessmentWorkspace } from "./assessment-workspace";
 import { ExamRadar } from "./exam-radar";
-import { GradeEntry, type GradeInput } from "./grade-entry";
+import { GradeEntry, type GradeInput, type GradeTarget } from "./grade-entry";
 import { BookIcon, Status, MyScores } from "./components";
 import { ClassRanking } from "./class-ranking";
 import { GradeTrend } from "./grade-trend";
 import React, { useState, useEffect } from "react";
 import { createRoot } from "react-dom/client";
 import type { User, Student, Snapshot, Result } from "./types";
+import type { GradingExam } from "./assessment-types";
 import "./style.css";
 let csrf = "";
 async function api<T>(url: string, body?: unknown): Promise<Result<T>> {
@@ -36,6 +37,7 @@ const gradeViews = {
   averages: "同类考试均分",
 };
 type GradeView = keyof typeof gradeViews;
+const independentGrades: GradeTarget = { id: "0", title: "日常成绩 / 独立考试" };
 
 function App() {
   const [user, setUser] = useState<User | null>(null),
@@ -53,7 +55,7 @@ function App() {
     [query, setQuery] = useState(""),
     [cls, setCls] = useState(""),
     [course, setCourse] = useState(""),
-    [roundId, setRoundId] = useState(0),
+    [gradeScope, setGradeScope] = useState("auto"),
     [missingOnly, setMissingOnly] = useState(false),
     [index, setIndex] = useState(1),
     [drawer, setDrawer] = useState<{ op: string; value: any } | null>(null),
@@ -131,37 +133,87 @@ function App() {
   const courses = [
     ...new Set(data.students.flatMap((s) => s.grades.map((g) => g.course))),
   ];
-  const matchesFilter = (s: Student) =>
-      (!cls || String(s.classId) === cls) &&
+  const scheduledTargets: GradeTarget[] = [
+    ...(data.gradingExams ?? []).map(assessment => ({ id: assessment.id, date: assessment.date, title: assessment.title, assessment })),
+    ...(data.rounds ?? []).filter(round => round.courses.includes(selectedCourse ?? ""))
+      .map(round => ({ id: String(round.id), date: round.date, title: round.type, round })),
+  ].sort((a, b) => b.date.localeCompare(a.date));
+  const activeTarget = page === "成绩管理" ? scheduledTargets.find(target => target.id === gradeScope) : undefined;
+  const round = activeTarget?.round;
+  const gradingExam = activeTarget?.assessment;
+  const classOptions = gradingExam ? gradingExam.classes
+    .filter(c => Object.values(gradingExam.rows).some(row => row.classId === c.id))
+    .map(c => ({ ...c, inactive: false })) : data.classes;
+  const gradeClassId = (s: Student, exam?: GradingExam) => exam ? exam.rows[s.id]?.classId : s.classId;
+  const matchesFilter = (s: Student, exam?: GradingExam) =>
+      (!exam || !!exam.rows[s.id]) &&
+      (!cls || String(gradeClassId(s, exam)) === cls) &&
       (!query || s.id.includes(query) || s.name.includes(query));
-  const matched = data.students.filter(matchesFilter);
-  const round = page === "成绩管理" ? data.rounds?.find(r => r.id === roundId && r.courses.includes(selectedCourse ?? "")) : undefined;
-  const score = (s: Student) => round ? s.roundScores?.[round.id] ?? null :
-    s.grades.find((g) => g.course === selectedCourse)?.score ?? null;
-  const missing = matched.filter(s => score(s) === null);
+  const matched = data.students.filter(s => matchesFilter(s, gradingExam));
+  const gradeValue = (s: Student) => gradingExam ? gradingExam.rows[s.id]?.value ?? null :
+    round ? s.roundScores?.[round.id] ?? null : s.grades.find(g => g.course === selectedCourse)?.score ?? null;
+  const score = (s: Student) => {
+    const value = gradeValue(s);
+    return typeof value === "number" ? value : null;
+  };
+  const missing = matched.filter(s => gradeValue(s) === null);
   const rows = missingOnly && page === "成绩管理" ? missing : matched;
   const tablePage = Math.min(index, Math.max(1, Math.ceil(rows.length / 10)));
-  function openGrade(student: Student, exam = "") {
+  const canRecord = (student: Student, target: GradeTarget) => {
+    const row = target.assessment?.rows[student.id];
+    return !target.assessment || !!row && !row.locked;
+  };
+  const today = new Date().toLocaleDateString("sv-SE");
+  const pendingTargets = scheduledTargets.filter(target => target.date! <= today && !target.assessment?.published);
+  const needsScore = (student: Student, target: GradeTarget) => target.assessment
+    ? target.assessment.rows[student.id]?.value === null
+    : target.round && student.roundScores?.[target.round.id] === undefined &&
+      !data.classes.find(c => c.id === student.classId)?.inactive;
+  const canFill = (student: Student, target: GradeTarget) =>
+    matchesFilter(student, target.assessment) && needsScore(student, target) && canRecord(student, target);
+  const nextPendingTarget = page === "成绩管理" && gradeScope === "auto"
+    ? pendingTargets.find(target => matched.some(s => canFill(s, target))) : undefined;
+  const allTargets = [independentGrades, ...scheduledTargets];
+  const gradeStudent = drawer?.op === "grade" ? data.students.find(s => s.id === drawer.value.id) : undefined;
+  const drawerTarget = gradeStudent ? allTargets.find(target => target.id === drawer?.value.targetId) : undefined;
+  const recordableRows = activeTarget ? rows.filter(s => canRecord(s, activeTarget)) : rows;
+  function openGrade(student: Student, targetId = gradeScope, exam = "") {
+    const selected = targetId === "auto"
+      ? pendingTargets.find(target => canFill(student, target))
+      : allTargets.find(target => target.id === targetId && canRecord(student, target));
     setError("");
-    setDrawer({ op: "grade", value: { id: student.id, exam } });
+    setDrawer({ op: "grade", value: { id: student.id, targetId: selected?.id ?? independentGrades.id, exam } });
   }
   async function saveGrade(input: GradeInput, advance: boolean) {
     setBusy(true);
     setError("");
     try {
-      await api("action/grade", { params: input, revision: rev });
+      if ("assessmentId" in input) {
+        await api("assessments/change", { kind: "grades", id: input.assessmentId, classId: input.classId,
+          student: input.id, value: input.score, reason: input.reason, revision: rev });
+      } else {
+        await api("action/grade", { params: input, revision: rev });
+      }
       setDrawer(null);
       setNote("成绩已保存");
       const latest = await api<Snapshot>("snapshot");
       setData(latest.data);
       setRev(latest.revision);
       if (advance) {
-        const pending = latest.data.students.filter(s => matchesFilter(s) &&
-          !latest.data.classes.find(c => c.id === s.classId)?.inactive &&
-          (round ? s.roundScores?.[round.id] === undefined : !s.grades.some(g => g.course === selectedCourse)));
+        const exam = "assessmentId" in input ? latest.data.gradingExams?.find(item => item.id === input.assessmentId) : undefined;
+        const pending = latest.data.students.filter(s => {
+          if ("assessmentId" in input) {
+            const row = exam?.rows[s.id];
+            return row?.value === null && !row.locked && matchesFilter(s, exam);
+          }
+          return matchesFilter(s) && !latest.data.classes.find(c => c.id === s.classId)?.inactive &&
+            (input.roundId ? s.roundScores?.[input.roundId] === undefined : !s.grades.some(g => g.course === selectedCourse));
+        });
         const position = latest.data.students.findIndex(s => s.id === input.id);
         const next = latest.data.students.slice(position + 1).find(s => pending.includes(s)) ?? pending[0];
-        if (next) openGrade(next, input.exam);
+        if (next) setDrawer({ op: "grade", value: { id: next.id,
+          targetId: "assessmentId" in input ? input.assessmentId : String(input.roundId ?? 0),
+          exam: "exam" in input ? input.exam : "" } });
         else setNote("成绩已保存，当前范围已无待补录学生");
       }
     } catch (e) {
@@ -247,6 +299,18 @@ function App() {
     );
   const filter = (
     <div className="filters">
+      {page === "成绩管理" && <label>考试场次
+          <select aria-label="考试场次" value={activeTarget?.id ?? (gradeScope === "0" ? "0" : "auto")} onChange={e => {
+            const next = scheduledTargets.find(target => target.id === e.target.value);
+            if (next?.assessment && cls && !Object.values(next.assessment.rows).some(row => String(row.classId) === cls)) setCls("");
+            setGradeScope(e.target.value);
+            setIndex(1);
+          }}>
+            <option value="auto">日常成绩（补录时匹配场次）</option>
+            <option value={0}>日常成绩 / 独立考试</option>
+            {scheduledTargets.map(target =>
+              <option key={target.id} value={target.id}>{target.date} · {target.title}</option>)}
+          </select></label>}
       <label>
         班级
         <select aria-label="班级"
@@ -257,7 +321,7 @@ function App() {
           }}
         >
           <option value="">全部班级</option>
-          {data.classes.map((c) => (
+          {classOptions.map((c) => (
             <option key={c.id} value={c.id}>
               {c.name}
               {c.inactive ? "（停用）" : ""}
@@ -353,7 +417,7 @@ function App() {
               setCls("");
               setQuery("");
               setIndex(1);
-              setRoundId(0);
+              setGradeScope("auto");
               setUser(null);
               setData({ students: [], classes: [], users: [] });
             }}
@@ -431,10 +495,14 @@ function App() {
               )}
               {page === "成绩管理" && showGradeDetails && (
                 <>
-                  <button disabled={!rows.length} onClick={() => openGrade(missing[0] ?? rows[0])}>
+                  <button disabled={!recordableRows.length} onClick={() => {
+                    const pending = nextPendingTarget && recordableRows.find(s => canFill(s, nextPendingTarget));
+                    if (pending) openGrade(pending, nextPendingTarget?.id);
+                    else openGrade(recordableRows.find(s => gradeValue(s) === null) ?? recordableRows[0]);
+                  }}>
                     录入成绩
                   </button>
-                  {!round && <label className="fileButton">
+                  {!activeTarget && <label className="fileButton">
                     导入 CSV
                     <input
                       type="file"
@@ -636,12 +704,6 @@ function App() {
               {isGradePage && gradeView === "ranking" && <ClassRanking data={data} username={user.username} />}
               {isGradePage && (gradeView === "distribution" || gradeView === "averages") &&
                 <AssessmentWorkspace data={data} user={user} revision={rev} api={api} refresh={refresh} chart={gradeView} />}
-              {page === "成绩管理" && (showGradeDetails || stats) && <label className="round-picker">考核轮次
-                  <select aria-label="考核轮次" value={round?.id ?? 0} onChange={e => { setRoundId(Number(e.target.value)); setIndex(1); }}>
-                    <option value={0}>日常成绩 / 独立考试</option>
-                    {data.rounds?.filter(r => r.courses.includes(user.course)).map(r =>
-                      <option key={r.id} value={r.id}>{r.date} · {r.type}</option>)}
-                  </select></label>}
               {(studentTable || stats) && filter}
               {studentTable && (
                 <>
@@ -659,7 +721,11 @@ function App() {
                       </div>
                       <div>
                         {page === "成绩管理" ? <button className="missing-filter" aria-pressed={missingOnly}
-                          onClick={() => { setMissingOnly(!missingOnly); setIndex(1); }}>
+                          onClick={() => {
+                            if (!missingOnly && nextPendingTarget) setGradeScope(nextPendingTarget.id);
+                            setMissingOnly(!missingOnly);
+                            setIndex(1);
+                          }}>
                           未录入 <strong>{missing.length}</strong>
                         </button> : <><small>未录入</small><strong>{missing.length}</strong></>}
                       </div>
@@ -683,7 +749,7 @@ function App() {
                                 ? selectedCourse + "成绩"
                                 : "完整成绩"}
                           </th>
-                          {user.role === 1 && <th>状态</th>}
+                          {user.role === 1 && <th className="score-status">状态</th>}
                           {user.role !== 2 && <th>操作</th>}
                         </tr>
                       </thead>
@@ -701,7 +767,9 @@ function App() {
                                 {s.name}
                               </button>
                             </td>
-                            <td>{className(s.classId)}</td>
+                            <td>{gradingExam
+                              ? gradingExam.classes.find(c => c.id === gradeClassId(s, gradingExam))?.name
+                              : className(s.classId)}</td>
                             <td>
                               {page === "学生管理" ? (
                                 s.teachers
@@ -719,7 +787,7 @@ function App() {
                                       : ""
                                   }
                                 >
-                                  {score(s) ?? "未录入"}
+                                  {gradeValue(s) ?? "未录入"}
                                 </span>
                               ) : s.grades.length ? (
                                 s.grades
@@ -731,7 +799,8 @@ function App() {
                             </td>
                             {user.role === 1 && (
                               <td>
-                                <Status value={score(s)} />
+                                {typeof gradeValue(s) === "string"
+                                  ? <span className="status missing">{gradeValue(s)}</span> : <Status value={score(s)} />}
                               </td>
                             )}
                             {user.role !== 2 && (
@@ -748,6 +817,7 @@ function App() {
                                 ) : user.role === 1 ? (
                                   <button
                                     className="link"
+                                    disabled={!!activeTarget && !canRecord(s, activeTarget)}
                                     onClick={() => openGrade(s)}
                                   >
                                     录入 / 修改
@@ -840,7 +910,7 @@ function App() {
                                     ).toFixed(2) + "%"
                                   : "--",
                               ],
-                                ["未录入", matched.length - values.length],
+                                ["未录入", missing.length],
                             ].map(([k, v]) => (
                               <div key={k}>
                                 <small>{k}</small>
@@ -1094,8 +1164,14 @@ function App() {
                 )}
               </>
             ) : drawer.op === "grade" ? (
-              data.students.some(s => s.id === drawer.value.id) ? <GradeEntry key={drawer.value.id + ":" + rev} student={data.students.find(s => s.id === drawer.value.id)!}
-                round={round} choices={rows} onSelect={openGrade} course={user.course} revision={rev} initialExam={drawer.value.exam} busy={busy} onSave={saveGrade} /> : <p>学生档案已更新，请重新选择学生。</p>
+              gradeStudent && drawerTarget && canRecord(gradeStudent, drawerTarget)
+                ? <GradeEntry key={gradeStudent.id + ":" + drawerTarget.id + ":" + rev} student={gradeStudent}
+                    target={drawerTarget} targets={allTargets.filter(target => canRecord(gradeStudent, target))}
+                    choices={data.students.filter(s => s.id === gradeStudent.id ||
+                      (matchesFilter(s, drawerTarget.assessment) && canRecord(s, drawerTarget)))}
+                    onSelect={openGrade} course={user.course} revision={rev}
+                    initialExam={drawer.value.exam ?? ""} busy={busy} onSave={saveGrade} />
+                : <p>录入范围已更新，请关闭后重新选择学生和考试。</p>
             ) : (
               <form
                 onSubmit={async (e) => {

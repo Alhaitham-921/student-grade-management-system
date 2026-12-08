@@ -12,6 +12,9 @@ export interface AssessmentGroup { classId: number; course: string; total: numbe
 export interface AssessmentSummary { id: string; title: string; date: string; classId: number; course: string; count: number; average: number }
 export interface AssessmentDetail { rows: AssessmentRow[]; groups: AssessmentGroup[]; summaries: AssessmentSummary[] }
 export interface AssessmentIndex { exams: Assessment[]; categories: string[] }
+export interface GradingExam extends Pick<Assessment, "id" | "title" | "date" | "classes" | "published"> {
+  rows: Record<string, { classId: number; value: AssessmentValue; locked: boolean }>;
+}
 export interface ImportRow { id: string; name: string; raw: string; line: number; original: AssessmentValue; error: string }
 export const assessmentValue = (value: AssessmentValue) =>
   typeof value === "number" ? Number(value.toFixed(2)) + " 分" : value ?? "未录入";

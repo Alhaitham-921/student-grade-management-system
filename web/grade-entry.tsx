@@ -1,23 +1,37 @@
 import { useEffect, useState } from "react";
 import type { Student, ExamRound } from "./types";
+import type { GradingExam } from "./assessment-types";
 
 interface ExamRecord { roundId?: number; record: number; time: string; exam?: string; score: number }
-export interface GradeInput { roundId?: number; id: string; score: number; mode: string; exam?: string; record?: number }
+export type GradeInput =
+  | { id: string; score: number; mode: string; roundId?: number; exam?: string; record?: number }
+  | { id: string; score: number; assessmentId: string; classId: number; reason?: string };
 
-export function GradeEntry({ round, student, choices, onSelect, course, revision, initialExam, busy, onSave }: {
-  round?: ExamRound; choices: Student[]; onSelect: (student: Student, exam?: string) => void;
+export interface GradeTarget {
+  id: string;
+  title: string;
+  date?: string;
+  round?: ExamRound;
+  assessment?: GradingExam;
+}
+
+export function GradeEntry({ target, targets, student, choices, onSelect, course, revision, initialExam, busy, onSave }: {
+  target: GradeTarget; targets: GradeTarget[]; choices: Student[];
+  onSelect: (student: Student, targetId: string, exam: string) => void;
   student: Student; course: string; revision: number; initialExam: string; busy: boolean;
   onSave: (input: GradeInput, next: boolean) => Promise<void>;
 }) {
+  const { round, assessment } = target;
+  const row = assessment?.rows[student.id];
   const existing = round ? student.roundScores?.[round.id] !== undefined : student.grades.some(grade => grade.course === course);
   const [mode, setMode] = useState(existing ? "correct" : "new");
   const [exam, setExam] = useState(initialExam);
-  const [score, setScore] = useState("");
+  const [score, setScore] = useState(typeof row?.value === "number" ? String(row.value) : "");
   const [history, setHistory] = useState<ExamRecord[]>([]);
   const [record, setRecord] = useState<number>();
   const [error, setError] = useState("");
   useEffect(() => {
-    if (mode !== "correct") return;
+    if (assessment || mode !== "correct") return;
     const controller = new AbortController();
     const query = new URLSearchParams({ scope: "student", id: student.id, course });
     fetch("/api/grade-trend?" + query, { signal: controller.signal }).then(async response => {
@@ -31,27 +45,39 @@ export function GradeEntry({ round, student, choices, onSelect, course, revision
       setScore(String(last.score));
     }).catch(e => { if (!controller.signal.aborted) setError(String(e)); });
     return () => controller.abort();
-  }, [student.id, course, revision, mode, round]);
+  }, [student.id, course, revision, mode, round, assessment]);
+  const advance = assessment ? row?.value === null && !assessment.published : mode === "new";
+
   return <form onSubmit={event => {
     event.preventDefault();
+    if (busy) return;
     const button = (event.nativeEvent as SubmitEvent).submitter as HTMLButtonElement;
-    const input = { id: student.id, score: Number(score), mode,
-      ...(mode === "new" ? (round ? { roundId: round.id } : { exam: exam.trim() }) : { record }) };
+    const input = assessment && row
+      ? { id: student.id, score: Number(score), assessmentId: assessment.id, classId: row.classId,
+          reason: String(new FormData(event.currentTarget).get("reason") ?? "").trim() }
+      : { id: student.id, score: Number(score), mode,
+          ...(mode === "new" ? (round ? { roundId: round.id } : { exam: exam.trim() }) : { record }) };
     void onSave(input, button?.value === "next");
   }}>
-    <label>学生<select aria-label="学生" value={student.id} onChange={e => {
+    <label>学生<select aria-label="学生" value={student.id} disabled={busy} onChange={e => {
       const next = choices.find(s => s.id === e.target.value);
-      if (next) onSelect(next, exam);
+      if (next) onSelect(next, target.id, exam);
     }}>{choices.map(s => <option key={s.id} value={s.id}>{s.name} · {s.id}</option>)}</select></label>
-    <p>任教科目 · {course}</p>
-    <label>录入方式<select value={mode} onChange={event => {
+    <p className="grade-entry-course">任教科目 · {course}</p>
+    <label>考试场次<select aria-label="考试场次" value={target.id} disabled={busy}
+      onChange={e => onSelect(student, e.target.value, exam)}>
+      {targets.map(item => <option key={item.id} value={item.id}>
+        {item.date ? item.date + " · " : ""}{item.title}
+        {item.assessment?.published ? "（已发布）" : ""}
+      </option>)}
+    </select></label>
+    {!assessment && !round && <label>录入方式<select value={mode} onChange={event => {
       setMode(event.target.value); setScore(""); setRecord(undefined); setError("");
     }}>
-      {(!round || !existing) && <option value="new">录入新考试</option>}
+      <option value="new">录入新考试</option>
       {existing && <option value="correct">更正已有成绩</option>}
-    </select></label>
-    {round && <p>{round.date} · {round.type}</p>}
-    {mode === "new" ? !round && <label>考试名称<input required value={exam} onChange={e => setExam(e.target.value)} /></label> :
+    </select></label>}
+    {!assessment && (mode === "new" ? !round && <label>考试名称<input required value={exam} onChange={e => setExam(e.target.value)} /></label> :
       <label>选择考试<select value={record ?? ""} onChange={event => {
         const selected = history.find(item => item.record === Number(event.target.value));
         if (selected) { setRecord(selected.record); setScore(String(selected.score)); }
@@ -59,13 +85,15 @@ export function GradeEntry({ round, student, choices, onSelect, course, revision
         {history.map((item, i) => <option key={item.record} value={item.record}>
           {i + 1}. {item.exam || "未命名考试"} · {item.time} · {item.score} 分
         </option>)}
-      </select></label>}
+      </select></label>)}
+    {assessment?.published && <label>更正原因<input name="reason" required maxLength={100} /></label>}
     <label>成绩（0–100）<input required type="number" min="0" max="100" step="any"
       value={score} onChange={event => setScore(event.target.value)} /></label>
     {error && <p role="alert">{error}</p>}
-    <fieldset className="grade-buttons" disabled={busy || (mode === "correct" ? record === undefined : !round && !exam.trim())}>
+    <fieldset className="grade-buttons" disabled={busy || (assessment ? !row || row.locked :
+      mode === "correct" ? record === undefined : !round && !exam.trim())}>
       <button>保存</button>
-      {mode === "new" && <button value="next" className="secondary">保存并录入下一位</button>}
+      {advance && <button value="next" className="secondary">保存并录入下一位</button>}
     </fieldset>
   </form>;
 }

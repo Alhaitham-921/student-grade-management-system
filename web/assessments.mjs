@@ -121,6 +121,21 @@ export function publishedClassOptions(state, user, visible) {
   return [...classes.values()].map(record => ({ ...record, courses: [...record.courses].sort() }));
 }
 
+export function gradingExams(state, user, visible) {
+  return sortExams([...state.exams.values()]).flatMap(exam => {
+    const rows = Object.fromEntries([...exam.members.values()]
+      .filter(member => !member.archived && visible.has(member.id) && canWriteMember(member, user, visible))
+      .map(member => [member.id, {
+        classId: member.classId,
+        value: valueAt(exam, member.id, user.course),
+        locked: !exam.published && exam.submitted.has(key(member.classId, user.course)),
+      }]));
+    if (!Object.keys(rows).length) return [];
+    const { id, title, date, classes, published } = exam;
+    return [{ id, title, date, classes, published, rows }];
+  });
+}
+
 export function assessmentProfiles(state, student, user) {
   return sortExams([...state.exams.values()]).flatMap(e => {
     const member = e.members.get(student.id);

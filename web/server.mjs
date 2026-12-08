@@ -1,4 +1,4 @@
-import { mountAssessments, readAssessments, assessmentProfiles, publishedClassTrend, publishedClassOptions } from "./assessments.mjs";
+import { mountAssessments, readAssessments, assessmentProfiles, publishedClassTrend, publishedClassOptions, gradingExams } from "./assessments.mjs";
 import { gradeHistory } from "./grade-history.mjs";
 import express from "express";
 import session from "express-session";
@@ -178,7 +178,9 @@ app.get("/api/snapshot", async (req, res, next) => {
       result.data.rounds = examRounds(log);
       if (user.role !== 2) {
         const visible = new Map(result.data.students.map(student => [student.id, student]));
-        result.data.publishedClasses = publishedClassOptions(readAssessments(log), user, visible);
+        const assessments = readAssessments(log);
+        result.data.publishedClasses = publishedClassOptions(assessments, user, visible);
+        if (user.role === 1) result.data.gradingExams = gradingExams(assessments, user, visible);
       }
       if (user.role === 1 && result.data.rounds.length) {
         const histories = courseHistory(log, result.data.students, user.course);
