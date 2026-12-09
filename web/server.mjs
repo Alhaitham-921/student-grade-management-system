@@ -667,6 +667,8 @@ app.get("/api/audit", async (req, res, next) => {
 
 mountAssessments(app, { rpc, readCommittedAudit, parseCSV });
 
+app.use("/api", (req, res) => res.status(404).json({ error: "接口不存在，请刷新页面后重试。" }));
+
 app.use(express.static(path.join(root, "dist")));
 app.get("/", (req, res) => res.sendFile(path.join(root, "dist/index.html")));
 app.use((e, req, res, next) => {

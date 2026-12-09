@@ -22,6 +22,24 @@ export const gradeTargetCategory = (target: GradeTarget) => target.assessment?.c
 
 export const gradeTargetLabel = ({ title, date }: GradeTarget) => date ? title + " · " + date : title;
 
+async function readHistory<T>(url: string, revision: number, signal: AbortSignal): Promise<T[]> {
+  const response = await fetch(url, { signal: AbortSignal.any([signal, AbortSignal.timeout(10000)]) });
+  if (!response.headers.get("content-type")?.includes("application/json"))
+    throw Error("历史记录接口暂不可用，请刷新页面后重试。");
+  const result = await response.json().catch(() => null);
+  if (!result) throw Error("历史记录读取失败，请稍后重试。");
+  if (!response.ok || result.error) throw Error(result.error || "历史记录读取失败，请稍后重试。");
+  if (result.revision !== revision) throw Error("成绩数据已更新，请关闭表单并刷新。");
+  if (!Array.isArray(result.data)) throw Error("历史记录读取失败，请稍后重试。");
+  return result.data;
+}
+
+function historyError(error: unknown) {
+  if (error instanceof Error && error.name === "TimeoutError") return "读取历史记录超时，请稍后重试。";
+  if (error instanceof Error && error.name === "Error") return error.message;
+  return "暂时无法读取历史记录，请检查服务后重试。";
+}
+
 export function GradeEntry({ target, targets, student, choices, onSelect, course, revision, initialExam, busy, onSave }: {
   target: GradeTarget; targets: GradeTarget[]; choices: Student[];
   onSelect: (student: Student, targetId: string, exam: string) => void;
@@ -30,6 +48,7 @@ export function GradeEntry({ target, targets, student, choices, onSelect, course
 }) {
   const { round, assessment } = target;
   const row = assessment?.rows[student.id];
+  const hasAssessmentGrade = !!row && row.value !== null;
   const existing = round ? student.roundScores?.[round.id] !== undefined : student.grades.some(grade => grade.course === course);
   const [mode, setMode] = useState(existing ? "correct" : "new");
   const [exam, setExam] = useState(initialExam);
@@ -37,36 +56,35 @@ export function GradeEntry({ target, targets, student, choices, onSelect, course
   const [history, setHistory] = useState<ExamRecord[]>([]);
   const [assessmentHistory, setAssessmentHistory] = useState<Correction[]>();
   const [record, setRecord] = useState<number>();
+  const [historyFailure, setHistoryFailure] = useState("");
   const [error, setError] = useState("");
   useEffect(() => {
     if (assessment || mode !== "correct") return;
     const controller = new AbortController();
     const query = new URLSearchParams({ scope: "student", id: student.id, course });
-    fetch("/api/grade-trend?" + query, { signal: controller.signal }).then(async response => {
-      const result = await response.json();
-      if (result.error || result.revision !== revision) throw Error(result.error || "数据已更新，请关闭表单并刷新");
-      const records: ExamRecord[] = round ? result.data.filter((r: ExamRecord) => r.roundId === round.id) : result.data;
+    setHistoryFailure("");
+    readHistory<ExamRecord>("/api/grade-trend?" + query, revision, controller.signal).then(items => {
+      if (controller.signal.aborted) return;
+      const records = round ? items.filter(r => r.roundId === round.id) : items;
       const last = records.at(-1);
       if (!last) throw Error("没有可更正的考试");
       setHistory(records);
       setRecord(last.record);
       setScore(String(last.score));
-    }).catch(e => { if (!controller.signal.aborted) setError(String(e)); });
+    }).catch(e => { if (!controller.signal.aborted) setHistoryFailure(historyError(e)); });
     return () => controller.abort();
   }, [student.id, course, revision, mode, round, assessment]);
   useEffect(() => {
-    if (!assessment) return;
+    if (!assessment || !hasAssessmentGrade) return;
     const controller = new AbortController();
     const query = new URLSearchParams({ id: assessment.id, student: student.id });
-    fetch("/api/assessments/corrections?" + query, { signal: controller.signal }).then(async response => {
-      const result = await response.json();
-      if (!response.ok || result.revision !== revision)
-        throw Error(result.error ?? "数据已更新，请关闭表单并刷新");
-      setAssessmentHistory(result.data);
-    }).catch(e => { if (!controller.signal.aborted) setError(String(e)); });
+    readHistory<Correction>("/api/assessments/corrections?" + query, revision, controller.signal)
+      .then(items => { if (!controller.signal.aborted) setAssessmentHistory(items); })
+      .catch(e => { if (!controller.signal.aborted) setHistoryFailure(historyError(e)); });
     return () => controller.abort();
-  }, [assessment, student.id, revision]);
-  const corrections = assessment ? assessmentHistory : history.find(item => item.record === record)?.corrections ?? [];
+  }, [assessment, hasAssessmentGrade, student.id, revision]);
+  const corrections = assessment ? assessmentHistory
+    : record === undefined ? undefined : history.find(item => item.record === record)?.corrections ?? [];
   const correcting = assessment ? row?.value != null || assessment.published : mode === "correct";
   const advance = assessment ? row?.value === null && !assessment.published : mode === "new";
 
@@ -111,9 +129,9 @@ export function GradeEntry({ target, targets, student, choices, onSelect, course
           {i + 1}. {item.exam || "未命名考试"} · {item.time} · {item.score} 分
         </option>)}
       </select></label>)}
-    {(assessment || mode === "correct") && <section aria-label="历史修改记录">
+    {(assessment ? hasAssessmentGrade : mode === "correct") && <section aria-label="历史修改记录">
       <h3>历史修改记录</h3>
-      {corrections?.length ? <ul>{[...corrections].reverse().map((item, index) => (
+      {historyFailure ? <p role="alert">{historyFailure}</p> : corrections?.length ? <ul>{[...corrections].reverse().map((item, index) => (
         <li key={index}>{item.time} · {item.actor} · {item.before ?? "未录入"} → {item.after ?? "未录入"}<br />
           原因：{item.reason || "当时未记录原因"}</li>
       ))}</ul> : <p>{corrections ? "暂无修改记录" : "正在读取修改记录…"}</p>}
