@@ -95,11 +95,12 @@ function assessmentAverage(exam, classId, course, user, visible) {
   };
 }
 
-export function publishedClassTrend(state, classId, course, user, visible) {
+export function publishedClassTrend(state, classId, course, user, visible, includeCategory = false) {
   return sortExams([...state.exams.values()].filter(exam => exam.published)).reverse().flatMap(exam => {
     const summary = assessmentAverage(exam, classId, course, user, visible);
     return summary ? [{
       time: exam.date, exam: exam.title, count: summary.count, score: summary.average,
+      ...(includeCategory ? { category: exam.category } : {}),
     }] : [];
   });
 }

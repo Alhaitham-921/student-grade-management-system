@@ -601,18 +601,55 @@ app.get("/api/grade-trend", async (req, res, next) => {
     const snapshot = await rpc("snapshot", user.username);
     if (snapshot.error) return res.status(403).json(snapshot);
     const visible = new Map(snapshot.data.students.map(student => [student.id, student]));
+    const examMode = req.query.series === "exams";
+    if (scope === "student" && !visible.has(id))
+      return res.status(403).json({ error: "无权查看该成绩曲线" });
+
+    const log = await readCommittedAudit();
+    if (!examMode && scope === "student") {
+      const records = courseHistory(log, [visible.get(id)], course).get(id) ?? [];
+      return res.json({ data: records.map(record => ({ ...record, count: 1 })), revision: snapshot.revision });
+    }
+
+    const state = readAssessments(log);
+    let points, students;
     if (scope === "class") {
-      const state = readAssessments(await readCommittedAudit());
       const current = snapshot.data.classes.some(record => String(record.id) === id);
       const archived = !current && publishedClassOptions(state, user, visible).some(record => String(record.id) === id);
       if (!current && !archived) return res.status(403).json({ error: "无权查看该成绩曲线" });
-      const points = publishedClassTrend(state, Number(id), course, user, visible);
-      return res.json({ data: points.slice(-100), revision: snapshot.revision });
+      points = publishedClassTrend(state, Number(id), course, user, visible, examMode);
+      if (!examMode) return res.json({ data: points.slice(-100), revision: snapshot.revision });
+      students = snapshot.data.students.filter(student => String(student.classId) === id);
+    } else {
+      students = [visible.get(id)];
+      points = assessmentProfiles(state, students[0], user).reverse().flatMap(exam => {
+        const score = exam.scores[course];
+        return typeof score === "number"
+          ? [{ time: exam.date, exam: exam.type, category: exam.category, score, count: 1 }]
+          : [];
+      });
     }
-    const student = visible.get(id);
-    if (!student) return res.status(403).json({ error: "无权查看该成绩曲线" });
-    const records = courseHistory(await readCommittedAudit(), [student], course).get(id) ?? [];
-    res.json({ data: records.map(record => ({ ...record, count: 1 })), revision: snapshot.revision });
+
+    const histories = courseHistory(log, students, course);
+    const scoresByRound = new Map();
+    for (const records of histories.values()) {
+      for (const { roundId, score } of records) {
+        if (!roundId) continue;
+        const summary = scoresByRound.get(roundId) ?? { sum: 0, count: 0 };
+        summary.sum += score;
+        summary.count++;
+        scoresByRound.set(roundId, summary);
+      }
+    }
+    for (const round of examRounds(log).reverse()) {
+      const summary = scoresByRound.get(round.id);
+      if (summary && round.courses.includes(course)) points.push({
+        time: round.date, exam: round.type, category: round.type,
+        count: summary.count, score: summary.sum / summary.count,
+      });
+    }
+    points.sort((a, b) => a.time.localeCompare(b.time));
+    res.json({ data: points, revision: snapshot.revision });
   } catch (e) {
     next(e);
   }

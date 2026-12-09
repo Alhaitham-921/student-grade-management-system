@@ -286,8 +286,14 @@ async function main() {
     await teacherPage.getByText("0.0 分 · 1 人", { exact: true }).waitFor();
     assert.equal(await teacherPage.locator(".assessment-distribution").count(), 0);
     await teacherView.selectOption("trend");
+    await teacherPage.locator(".grade-trend polyline").waitFor();
+    assert.equal(await teacherPage.locator(".grade-trend circle").count(), 2);
+    await teacherPage.getByLabel("考试类别").selectOption("周测");
+    await teacherPage.getByText("当前仅有一场考试有分数。").waitFor();
+    assert.equal(await teacherPage.locator(".grade-trend circle").count(), 1);
     await teacherPage.getByLabel("范围").selectOption("class");
-    await teacherPage.getByText("目前只有一场可统计的考试，至少两场才会显示趋势。").waitFor();
+    await teacherPage.getByLabel("考试类别").selectOption("函数专题");
+    await teacherPage.getByText("当前仅有一场考试有分数。").waitFor();
     assert.equal(await teacherPage.locator(".grade-trend polyline").count(), 0);
     assert.equal((await list(pupil)).length, 1);
     const publishedRadar = await (await pupil.request.get("/api/exam-radar?id=001")).json();
