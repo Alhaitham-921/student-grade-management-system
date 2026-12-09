@@ -39,6 +39,43 @@ const gradeViews = {
 type GradeView = keyof typeof gradeViews;
 const independentGrades: GradeTarget = { id: "0", title: "日常成绩 / 独立考试" };
 
+function UserAccounts({ users }: { users: User[] }) {
+  const [role, setRole] = useState("");
+  const [page, setPage] = useState(1);
+  const pageSize = 15;
+  const accounts = users.filter(u => role === "" || String(u.role) === role)
+    .sort((a, b) => a.role - b.role || a.username.localeCompare(b.username, "zh-CN", { numeric: true }));
+  const pages = Math.max(1, Math.ceil(accounts.length / pageSize));
+  const current = Math.min(page, pages);
+  return (
+    <section className="panel">
+      <h2>用户账号</h2>
+      <label>账号类别
+        <select value={role} onChange={e => { setRole(e.target.value); setPage(1); }}>
+          <option value="">全部用户</option>
+          {names.map((name, index) => <option key={name} value={index}>{name}</option>)}
+        </select>
+      </label>
+      <div className="table">
+        <table>
+          <thead><tr><th>账号</th><th>姓名</th><th>类别</th></tr></thead>
+          <tbody>
+            {accounts.slice((current - 1) * pageSize, current * pageSize).map(u => (
+              <tr key={u.username}><td>{u.username}</td><td>{u.name}</td><td>{names[u.role]}</td></tr>
+            ))}
+            {!accounts.length && <tr><td colSpan={3}>暂无此类账号</td></tr>}
+          </tbody>
+        </table>
+      </div>
+      <div className="pagination" aria-label="用户账号分页">
+        <button className="secondary" disabled={current === 1} onClick={() => setPage(current - 1)}>上一页</button>
+        <span aria-live="polite">第 {current} / {pages} 页 · 共 {accounts.length} 个账号</span>
+        <button className="secondary" disabled={current === pages} onClick={() => setPage(current + 1)}>下一页</button>
+      </div>
+    </section>
+  );
+}
+
 function App() {
   const [user, setUser] = useState<User | null>(null),
     [ready, setReady] = useState(false),
@@ -519,7 +556,10 @@ function App() {
                   ? "管理任教科目成绩，查看授权学生的学习情况"
                   : user.role === 2
                     ? "查看本人学习成绩与班级信息"
-                    : "维护档案与授课关系，查询全校成绩"}
+                    : page === "班级管理"
+                      ? "设置班级名称和状态，管理班内学生的授课教师"
+                      : page === "系统管理" ? "查看用户账号和操作日志，管理系统数据"
+                        : page === "成绩查询" ? "查询全校成绩" : "管理学校档案与成绩"}
               </p>
             </div>
             <div className="actions">
@@ -724,17 +764,27 @@ function App() {
                     <th>班级</th>
                     <th>人数</th>
                     <th>状态</th>
+                    <th>授课教师</th>
                     <th>操作</th>
                   </tr>
                 </thead>
                 <tbody>
-                  {data.classes.map((c) => (
+                  {data.classes.map((c) => {
+                    const members = data.students.filter(s => s.classId === c.id);
+                    const teachers = data.users.filter(u => u.role === 1).flatMap(u => {
+                      const count = members.filter(s => s.teachers.includes(u.username)).length;
+                      return count ? [{ ...u, count }] : [];
+                    });
+                    return (
                     <tr key={c.id}>
                       <td>{c.name}</td>
                       <td>
-                        {data.students.filter((s) => s.classId === c.id).length}
+                        {members.length}
                       </td>
                       <td>{c.inactive ? "停用" : "启用"}</td>
+                      <td>{teachers.length ? teachers.map(u => (
+                        <div key={u.username}>{u.name} · {u.course}（{u.count}/{members.length} 人）</div>
+                      )) : "未分配"}</td>
                       <td>
                         <button
                           className="link"
@@ -742,11 +792,19 @@ function App() {
                             setDrawer({ op: "class", value: { ...c } })
                           }
                         >
-                          重命名 / 状态
+                          编辑班级
+                        </button>
+                        <button className="link" disabled={!members.length}
+                          onClick={() => setDrawer({
+                            op: "class-teachers",
+                            value: { id: c.id, teacher: "", mode: "add" },
+                          })}>
+                          管理授课教师
                         </button>
                       </td>
                     </tr>
-                  ))}
+                    );
+                  })}
                 </tbody>
               </table>
             </section>
@@ -1085,14 +1143,7 @@ function App() {
                   预览并补充示例数据
                 </button>
               </section>
-              <section className="panel">
-                <h2>用户账号</h2>
-                {data.users.map((u) => (
-                  <p key={u.username}>
-                    {u.username}　{u.name}　{names[u.role]}
-                  </p>
-                ))}
-              </section>
+              <UserAccounts users={data.users} />
               <section className="panel">
                 <h2>操作日志</h2>
                 <button
@@ -1162,6 +1213,7 @@ function App() {
                     student: "学生档案",
                     teacher: "教师档案",
                     class: "班级设置",
+                    "class-teachers": "管理授课教师",
                     grade: "录入 / 修改成绩",
                     detail: "学生完整成绩",
                     seed: "补充示例数据",
@@ -1281,27 +1333,53 @@ function App() {
                     }
                     return;
                   }
-                  if (!window.confirm("确认保存以上信息？")) return;
+                  const message = drawer.op === "class-teachers"
+                    ? `确认对${className(drawer.value.id)}全班${drawer.value.mode === "add" ? "添加" : "移除"}所选教师？`
+                    : "确认保存以上信息？";
+                  if (!window.confirm(message)) return;
                   void action(drawer.op, drawer.value);
                 }}
               >
-                {drawer.op === "seed" ? (
+                {drawer.op === "class-teachers" ? (
+                  <>
+                    <p>{className(drawer.value.id)} · 全班学生</p>
+                    <label>操作
+                      <select value={drawer.value.mode} onChange={e => setDrawer({
+                        ...drawer, value: { ...drawer.value, mode: e.target.value },
+                      })}>
+                        <option value="add">添加到全班</option>
+                        <option value="remove">从全班移除</option>
+                      </select>
+                    </label>
+                    <label>授课教师
+                      <select required value={drawer.value.teacher} onChange={e => setDrawer({
+                        ...drawer, value: { ...drawer.value, teacher: e.target.value },
+                      })}>
+                        <option value="">请选择教师</option>
+                        {data.users.filter(u => u.role === 1).map(u => (
+                          <option key={u.username} value={u.username}>{u.name} · {u.course}（{u.username}）</option>
+                        ))}
+                      </select>
+                    </label>
+                    <small>修改后将影响所选教师可查看和录入成绩的学生范围。每名学生须保留 1–10 位授课教师。</small>
+                  </>
+                ) : drawer.op === "seed" ? (
                   <p>
                     添加3位教师、3个班级、30名学生及87条成绩；如有冲突将整批拒绝。
                   </p>
                 ) : (
                   Object.entries(drawer.value)
-                    .filter(([k]) => !["grades", "teachers"].includes(k))
+                    .filter(([k]) => !["grades", "teachers"].includes(k) && !(k === "id" && drawer.op === "class"))
                     .filter(([k]) => !(k === "password" && drawer.op === "teacher" && data.users.some(u => u.username === drawer.value.id)))
                     .map(([k, v]) => (
                       <label key={k}>
                         {(
                           {
                             id: "学号 / 工号",
-                            name: "姓名 / 班级名称",
+                            name: drawer.op === "class" ? "班级名称" : "姓名",
                             course: "任教科目",
                             classId: "班级",
-                            inactive: "停用班级",
+                            inactive: "班级状态",
                             score: "成绩（0–100）",
                             exam: "考试名称（选填）",
                             password: "密码",
@@ -1333,23 +1411,15 @@ function App() {
                               ))}
                           </select>
                         ) : k === "inactive" ? (
-                          <input
-                            type="checkbox"
-                            checked={Boolean(v)}
-                            onChange={(e) =>
-                              setDrawer({
-                                ...drawer,
-                                value: {
-                                  ...drawer.value,
-                                  [k]: e.target.checked,
-                                },
-                              })
-                            }
-                          />
-                        ) : k === "id" && drawer.op === "class" ? (
-                          <small>
-                            {Number(v) < 0 ? "新建班级" : "现有班级"}
-                          </small>
+                          <>
+                          <select value={v ? "inactive" : "active"} onChange={e => setDrawer({
+                            ...drawer, value: { ...drawer.value, inactive: e.target.value === "inactive" },
+                          })}>
+                            <option value="active">启用</option>
+                            <option value="inactive">停用</option>
+                          </select>
+                          <small>停用后仍可查询已有成绩，班级暂停接收新学生和新成绩。</small>
+                          </>
                         ) : (
                           <input
                             required={

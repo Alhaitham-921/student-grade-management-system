@@ -246,7 +246,7 @@ app.get("/api/grade-scope", async (req, res, next) => {
 app.post("/api/action/:op", async (req, res, next) => {
   try {
     if (
-      !["student", "teacher", "class", "grade", "password", "seed", "exam-round"].includes(
+      !["student", "teacher", "class", "class-teachers", "grade", "password", "seed", "exam-round"].includes(
         req.params.op,
       )
     )

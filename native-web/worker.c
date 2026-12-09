@@ -106,6 +106,40 @@ static const char* mutate(const char*op,cJSON*p){
      return saveAll() ? NULL : "保存失败，已回滚";
  }
  if(!strcmp(op,"seed"))return seedDemoData(1)?NULL:"示例数据初始化失败或已执行";
+ if (!strcmp(op, "class-teachers")) {
+     const char *teacher = str(p, "teacher"), *mode = str(p, "mode");
+     int c = num(p, "id"), adding = !strcmp(mode, "add"), found = 0;
+     if (c < 0 || c >= classCount || !schoolClasses[c].count) return "班级不存在或没有学生";
+     if (!adding && strcmp(mode, "remove")) return "授课调整方式无效";
+     for (int i = 0; i < userCount; i++)
+         if (users[i].type == TEACHER && !strcmp(users[i].username, teacher)) found = 1;
+     if (!found) return "教师不存在";
+     for (int apply = 0; apply <= 1; apply++) {
+         for (int i = 0; i < schoolClasses[c].count; i++) {
+             int index = findStudentIndex(schoolClasses[c].members[i]);
+             if (index < 0) return "班级成员记录无效";
+             Student *student = &students[index];
+             int slot = 0;
+             while (slot < student->teacherCount && strcmp(student->teachers[slot], teacher)) slot++;
+             if (adding && slot == student->teacherCount) {
+                 if (student->teacherCount >= MAX_TEACHERS_PER_STUDENT) return "班内有学生已达到教师数量上限";
+                 if (apply) strcpy(student->teachers[student->teacherCount++], teacher);
+             } else if (!adding && slot < student->teacherCount) {
+                 if (student->teacherCount <= 1) return "班内有学生仅剩此教师，请先添加其他教师";
+                 if (apply) {
+                     student->teacherCount--;
+                     memmove(student->teachers[slot], student->teachers[slot + 1],
+                         (student->teacherCount - slot) * sizeof(student->teachers[0]));
+                     memset(student->teachers[student->teacherCount], 0, sizeof(student->teachers[0]));
+                 }
+             }
+         }
+     }
+     char detail[160];
+     snprintf(detail, sizeof(detail), "class=%d teacher=%s mode=%s", c, teacher, mode);
+     auditEvent("web-class-teachers", detail);
+     return saveAll() ? NULL : "保存失败，已回滚";
+ }
  if(!strcmp(op,"class")){const char*n=str(p,"name");int c=num(p,"id");if(!*n||strlen(n)>=CLASS_NAME_LEN)return "班级名称无效";for(int i=0;i<classCount;i++)if(i!=c&&!strcmp(n,schoolClasses[i].name))return "班级重名";if(c<0){if(classCount>=MAX_CLASSES)return "班级容量已满";c=classCount++;memset(&schoolClasses[c],0,sizeof(SchoolClass));}if(c>=classCount)return "班级不存在";strcpy(schoolClasses[c].name,n);classInactive[c]=cJSON_IsTrue(cJSON_GetObjectItem(p,"inactive"));auditEvent("web-class",n);return saveAll()?NULL:"保存失败";}
  if(!strcmp(op,"teacher")){User u={0};const char*id=str(p,"id"),*name=str(p,"name"),*course=str(p,"course"),*pass=str(p,"password");if(strlen(id)>=20||strlen(course)>=30||!validTeacherId(id)||!validPersonName(name)||strlen(name)>=60||!*course||strspn(course," \t\r\n")==strlen(course)||strpbrk(course,"\r\n\t"))return "教师字段无效";int x=-1;for(int i=0;i<userCount;i++)if(!strcmp(users[i].username,id))x=i;if(x>=0){if(users[x].type!=TEACHER)return "账号冲突";char detail[256];snprintf(detail,sizeof(detail),"teacher=%s course-before=%s course-after=%s",id,users[x].teachCourse,course);strcpy(userDisplayNames[x],name);strcpy(users[x].teachCourse,course);auditEvent("web-teacher",detail);return saveAll()?NULL:"保存失败，已回滚";}if(strlen(pass)<6||strlen(pass)>19)return "密码须6–19字节";strcpy(u.username,id);strcpy(u.teachCourse,course);u.type=TEACHER;hashPassword(pass,u.password);return createTeacher(&u,name)==RESULT_OK?NULL:"创建失败";}
  if(!strcmp(op,"student")){Student s={0};const char*id=str(p,"id"),*name=str(p,"name");int c=num(p,"classId");if(!validStudentId(id)||!validPersonName(name)||strlen(name)>=20||c<0||c>=classCount||classInactive[c])return "学生字段或班级无效";strcpy(s.stuNum,id);strcpy(s.name,name);cJSON*t=cJSON_GetObjectItem(p,"teachers");if(!cJSON_IsArray(t)||cJSON_GetArraySize(t)<1||cJSON_GetArraySize(t)>10)return "须选择1–10位教师";cJSON*v; cJSON_ArrayForEach(v,t){if(!cJSON_IsString(v)||strlen(v->valuestring)>=20)return "教师无效";int found=0;for(int i=0;i<userCount;i++)if(users[i].type==TEACHER&&!strcmp(users[i].username,v->valuestring))found=1;if(!found)return "教师不存在";for(int k=0;k<s.teacherCount;k++)if(!strcmp(s.teachers[k],v->valuestring))return "教师重复";strcpy(s.teachers[s.teacherCount++],v->valuestring);}int i=findStudentIndex(id);if(i<0)return createStudent(&s,c)==RESULT_OK?NULL:"创建失败";strcpy(students[i].name,name);memcpy(students[i].teachers,s.teachers,sizeof(s.teachers));students[i].teacherCount=s.teacherCount;for(int u=0;u<userCount;u++)if(!strcmp(users[u].username,id))strcpy(userDisplayNames[u],name);removeClassMember(id);strcpy(schoolClasses[c].members[schoolClasses[c].count++],id);auditEvent("web-student",id);return saveAll()?NULL:"保存失败";}
