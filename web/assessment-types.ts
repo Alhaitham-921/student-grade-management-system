@@ -18,7 +18,7 @@ export interface ScopedGrades {
   rankedCount?: number;
   rows: { id: string; name: string; classId: number; value: AssessmentValue; rank?: number | null }[];
 }
-export interface GradingExam extends Pick<Assessment, "id" | "title" | "date" | "classes" | "published"> {
+export interface GradingExam extends Pick<Assessment, "id" | "title" | "date" | "category" | "classes" | "published"> {
   rows: Record<string, { classId: number; value: AssessmentValue; locked: boolean }>;
 }
 export interface ImportRow { id: string; name: string; raw: string; line: number; original: AssessmentValue; error: string }

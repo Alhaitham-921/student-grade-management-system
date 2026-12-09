@@ -5,7 +5,7 @@ export function gradeHistory(log, current, course) {
   const paired = new Map();
   const lines = log.split("\n");
   for (const [index, line] of lines.entries()) {
-    const [time, , action, detail] = line.trimEnd().split("\t");
+    const [time, actor, action, detail] = line.trimEnd().split("\t");
     if (action === "users-clear" || action === "student-create" || action === "student-delete") {
       for (const id of histories.keys()) {
         if (action === "users-clear" || id === detail) {
@@ -16,9 +16,9 @@ export function gradeHistory(log, current, course) {
       continue;
     }
     if (!["score", "exam-score", "score-correction"].includes(action)) continue;
-    const match = /^student=(\d+) course=(.*?) before=(\S+) after=(\S+)(?: round=(\d+))?(?: exam=(.*)| target=(latest|\d+) current=([01]))?$/.exec(detail);
+    const match = /^student=(\d+) course=(.*?) before=(\S+) after=(\S+)(?: round=(\d+))?(?: exam=(.*)| target=(latest|\d+) current=([01])(?: reason=(.*))?)?$/.exec(detail);
     if (!match) continue;
-    const [, id, subject, before, after, roundId, exam, target, isCurrent] = match;
+    const [, id, subject, before, after, roundId, exam, target, isCurrent, reason] = match;
     const records = histories.get(id);
     if (!records || subject !== course || !Number.isFinite(Number(after))) continue;
     const score = Math.fround(Number(after));
@@ -31,7 +31,10 @@ export function gradeHistory(log, current, course) {
     }
     if (action === "score-correction") {
       const original = target === "latest" ? records.at(-1) : records.find(r => r.record === Number(target));
-      if (original) original.score = score;
+      if (original) {
+        (original.corrections ??= []).push({ time, actor, before: original.score, after: score, reason });
+        original.score = score;
+      }
     } else {
       records.push({ record: index + 1, time, score, exam, roundId: roundId ? Number(roundId) : undefined });
     }

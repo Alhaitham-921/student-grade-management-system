@@ -72,9 +72,12 @@ static const char* mutate(const char*op,cJSON*p){
      double original = cJSON_GetNumberValue(cJSON_GetObjectItem(p, "original"));
      if (!isfinite(original)) return "原成绩无效";
      int current = cJSON_IsTrue(cJSON_GetObjectItem(p, "current"));
-     char detail[256];
-     snprintf(detail, sizeof(detail), "student=%s course=%s before=%.9g after=%.9g target=%d current=%d",
-         s->stuNum, currentUser.teachCourse, original, (float)v->valuedouble, num(p, "record"), current);
+     const char *reason = str(p, "reason");
+     if (strlen(reason) > 300 || strpbrk(reason, "\r\n\t")) return "更正原因过长或包含无效字符";
+     char detail[556];
+     snprintf(detail, sizeof(detail), "student=%s course=%s before=%.9g after=%.9g target=%d current=%d%s%s",
+         s->stuNum, currentUser.teachCourse, original, (float)v->valuedouble, num(p, "record"), current,
+         *reason ? " reason=" : "", reason);
      if (current) s->courses[k].score = (float)v->valuedouble;
      auditEvent("score-correction", detail);
      return saveAll()?NULL:"保存失败，已回滚";

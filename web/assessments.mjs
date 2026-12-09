@@ -27,7 +27,7 @@ export function readAssessments(log) {
     }
     if (event === "assessment-create" && item.title) {
       exams.set(item.id, { ...item, owner: actor, members: new Map(), grades: new Map(),
-        submitted: new Set(), reviews: new Map(), published: false });
+        submitted: new Set(), reviews: new Map(), corrections: new Map(), published: false });
       continue;
     }
     const exam = exams.get(item.id);
@@ -38,7 +38,16 @@ export function readAssessments(log) {
         exam.members.set(id, { id, name, classId, teachers });
     }
     if (event === "assessment-grades") {
-      for (const [id, value] of item.rows) exam.grades.set(key(id, item.course), value);
+      for (const [id, value] of item.rows) {
+        const gradeKey = key(id, item.course);
+        const before = exam.grades.get(gradeKey) ?? null;
+        if (before !== null && before !== value) {
+          const history = exam.corrections.get(gradeKey) ?? [];
+          history.push({ time, actor, before, after: value, reason: item.reason });
+          exam.corrections.set(gradeKey, history);
+        }
+        exam.grades.set(gradeKey, value);
+      }
     }
     if (event === "assessment-submit") exam.submitted.add(key(item.classId, item.course));
     if (event === "assessment-return") exam.submitted.delete(key(item.classId, item.course));
@@ -46,7 +55,16 @@ export function readAssessments(log) {
     if (event === "assessment-request") exam.reviews.set(key(item.student, item.course), { ...item, time });
     if (event === "assessment-resolve") {
       exam.reviews.set(key(item.student, item.course), { ...exam.reviews.get(key(item.student, item.course)), response: item.response, reviewer: actor });
-      if (item.after !== undefined) exam.grades.set(key(item.student, item.course), item.after);
+      if (item.after !== undefined) {
+        const gradeKey = key(item.student, item.course);
+        const before = exam.grades.get(gradeKey) ?? null;
+        if (before !== item.after) {
+          const history = exam.corrections.get(gradeKey) ?? [];
+          history.push({ time, actor, before, after: item.after, reason: item.response });
+          exam.corrections.set(gradeKey, history);
+        }
+        exam.grades.set(gradeKey, item.after);
+      }
     }
   }
   return { exams, categories };
@@ -132,8 +150,8 @@ export function gradingExams(state, user, visible) {
         locked: !exam.published && exam.submitted.has(key(member.classId, user.course)),
       }]));
     if (!Object.keys(rows).length) return [];
-    const { id, title, date, classes, published } = exam;
-    return [{ id, title, date, classes, published, rows }];
+    const { id, title, date, category, classes, published } = exam;
+    return [{ id, title, date, category, classes, published, rows }];
   });
 }
 
@@ -281,6 +299,16 @@ export function mountAssessments(app, { rpc, readCommittedAudit, parseCSV }) {
     const ctx = await context(req);
     const exams = sortExams([...ctx.state.exams.values()].filter(e => visibleExam(e, ctx.user, ctx.visible)));
     res.json({ revision: ctx.snapshot.revision, data: { exams: exams.map(metadata), categories: catalog(ctx.state, ctx.user) } });
+  }));
+  app.get("/api/assessments/corrections", endpoint(async (req, res) => {
+    const ctx = await context(req), exam = examFor(ctx, req.query.id);
+    const member = exam.members.get(req.query.student);
+    if (!member || !ctx.visible.has(member.id) || !canWriteMember(member, ctx.user, ctx.visible))
+      problem("无权查看该成绩的修改记录", 403);
+    res.json({
+      revision: ctx.snapshot.revision,
+      data: exam.corrections.get(key(member.id, ctx.user.course)) ?? [],
+    });
   }));
   app.get("/api/assessments/detail", endpoint(async (req, res) => {
     const ctx = await context(req), exam = examFor(ctx, req.query.id);

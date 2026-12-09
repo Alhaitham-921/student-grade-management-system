@@ -553,9 +553,6 @@ main:has(.summary) .table td {
 }
 .table tbody tr.own-rank { background: #e4effb; font-weight: 700; }
 
-.missing-filter { display: block; background: transparent; color: #64748b; font-size: .8333em; line-height: 1.7; padding: 0; border: 0; text-align: left; }
-.missing-filter strong { line-height: normal; }
-.missing-filter[aria-pressed=true] { color: #214da2; box-shadow: 0 0 0 4px #e8efff; background: #e8efff; }
 .grade-entry-course { color: #64748b; margin: -10px 0 18px; }
 .grade-entry-scope { margin: 0 0 22px; }
 .grade-buttons { display: flex; flex-wrap: wrap; gap: 8px; border: 0; margin: 0; padding: 0; }

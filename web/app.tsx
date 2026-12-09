@@ -1,6 +1,6 @@
 import { AssessmentWorkspace } from "./assessment-workspace";
 import { ExamRadar } from "./exam-radar";
-import { GradeEntry, gradeTargetLabel, type GradeInput, type GradeTarget } from "./grade-entry";
+import { GradeEntry, gradeTargetCategory, gradeTargetLabel, type GradeInput, type GradeTarget } from "./grade-entry";
 import { BookIcon, Status, MyScores } from "./components";
 import { ClassRanking } from "./class-ranking";
 import { GradeTrend } from "./grade-trend";
@@ -94,6 +94,7 @@ function App() {
     [course, setCourse] = useState(""),
     [queryExamId, setQueryExamId] = useState(""),
     [examReport, setExamReport] = useState<{ key: string; data?: ScopedGrades; error?: string }>(),
+    [gradeCategory, setGradeCategory] = useState(""),
     [gradeScope, setGradeScope] = useState("auto"),
     [missingOnly, setMissingOnly] = useState(false),
     [index, setIndex] = useState(1),
@@ -255,6 +256,9 @@ function App() {
   const rows = missingOnly && page === "成绩管理" ? missing : matched;
   const tablePage = Math.min(index, Math.max(1, Math.ceil(rows.length / 10)));
   const allTargets = [...scheduledTargets, independentGrades];
+  const gradeCategories = [...new Set(allTargets.map(gradeTargetCategory))];
+  const categoryTargets = allTargets.filter(target => !gradeCategory || gradeTargetCategory(target) === gradeCategory);
+
   const gradeStudent = drawer?.op === "grade" ? data.students.find(s => s.id === drawer.value.id) : undefined;
   const drawerTarget = gradeStudent ? allTargets.find(target => target.id === drawer?.value.targetId) : undefined;
   const recordableRows = activeTarget ? rows.filter(s => canRecord(s, activeTarget)) : rows;
@@ -417,6 +421,22 @@ function App() {
           </select>
         </label>
       ))}
+      {page === "成绩管理" && scheduledTargets.length > 0 && (
+        <label>考试类别
+          <select value={gradeCategory} onChange={e => {
+            const category = e.target.value;
+            setGradeCategory(category);
+            if (category && gradeTargetCategory(activeTarget ?? independentGrades) !== category) {
+              setGradeScope(allTargets.find(target => gradeTargetCategory(target) === category)!.id);
+              setCls("");
+            }
+            setIndex(1);
+          }}>
+            <option value="">全部类别</option>
+            {gradeCategories.map(category => <option key={category}>{category}</option>)}
+          </select>
+        </label>
+      )}
       {page === "成绩管理" && (scheduledTargets.length ? (
         <label className="exam-select">考试场次
           <select aria-label="考试场次" title={gradeTargetLabel(activeTarget ?? independentGrades)}
@@ -426,7 +446,7 @@ function App() {
             setGradeScope(e.target.value);
             setIndex(1);
           }}>
-            {allTargets.map(target =>
+            {categoryTargets.map(target =>
               <option key={target.id} value={target.id}>{gradeTargetLabel(target)}</option>)}
           </select>
         </label>
@@ -458,6 +478,11 @@ function App() {
           setIndex(1);
         }}
       />
+      {page === "成绩管理" && gradeView === "details" && <button
+        className={missingOnly ? undefined : "secondary"} aria-pressed={missingOnly}
+        onClick={() => { setMissingOnly(!missingOnly); setIndex(1); }}>
+        未录入 {missing.length}
+      </button>}
       <button
         className="secondary"
         onClick={() => {
@@ -465,6 +490,7 @@ function App() {
           setCls("");
           setCourse("");
           setQueryExamId("");
+          setGradeCategory("");
           setMissingOnly(false);
           setIndex(1);
         }}
@@ -859,13 +885,7 @@ function App() {
                         </strong>
                       </div>
                       <div>
-                        {page === "成绩管理" ? <button className="missing-filter" aria-pressed={missingOnly}
-                          onClick={() => {
-                            setMissingOnly(!missingOnly);
-                            setIndex(1);
-                          }}>
-                          未录入 <strong>{missing.length}</strong>
-                        </button> : <><small>未录入</small><strong>{missing.length}</strong></>}
+                        <small>未录入</small><strong>{missing.length}</strong>
                       </div>
                       <div>
                         <small>当前科目</small>

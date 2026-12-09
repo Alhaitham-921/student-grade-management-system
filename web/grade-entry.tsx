@@ -2,9 +2,12 @@ import { useEffect, useState } from "react";
 import type { Student, ExamRound } from "./types";
 import type { GradingExam } from "./assessment-types";
 
-interface ExamRecord { roundId?: number; record: number; time: string; exam?: string; score: number }
+interface Correction {
+  time: string; actor: string; before: number | string | null; after: number | string | null; reason?: string;
+}
+interface ExamRecord { corrections?: Correction[]; roundId?: number; record: number; time: string; exam?: string; score: number }
 export type GradeInput =
-  | { id: string; score: number; mode: string; roundId?: number; exam?: string; record?: number }
+  | { id: string; score: number; mode: string; roundId?: number; exam?: string; record?: number; reason?: string }
   | { id: string; score: number; assessmentId: string; classId: number; reason?: string };
 
 export interface GradeTarget {
@@ -14,6 +17,8 @@ export interface GradeTarget {
   round?: ExamRound;
   assessment?: GradingExam;
 }
+
+export const gradeTargetCategory = (target: GradeTarget) => target.assessment?.category ?? target.round?.type ?? "日常成绩";
 
 export const gradeTargetLabel = ({ title, date }: GradeTarget) => date ? title + " · " + date : title;
 
@@ -30,6 +35,7 @@ export function GradeEntry({ target, targets, student, choices, onSelect, course
   const [exam, setExam] = useState(initialExam);
   const [score, setScore] = useState(typeof row?.value === "number" ? String(row.value) : "");
   const [history, setHistory] = useState<ExamRecord[]>([]);
+  const [assessmentHistory, setAssessmentHistory] = useState<Correction[]>();
   const [record, setRecord] = useState<number>();
   const [error, setError] = useState("");
   useEffect(() => {
@@ -48,17 +54,33 @@ export function GradeEntry({ target, targets, student, choices, onSelect, course
     }).catch(e => { if (!controller.signal.aborted) setError(String(e)); });
     return () => controller.abort();
   }, [student.id, course, revision, mode, round, assessment]);
+  useEffect(() => {
+    if (!assessment) return;
+    const controller = new AbortController();
+    const query = new URLSearchParams({ id: assessment.id, student: student.id });
+    fetch("/api/assessments/corrections?" + query, { signal: controller.signal }).then(async response => {
+      const result = await response.json();
+      if (!response.ok || result.revision !== revision)
+        throw Error(result.error ?? "数据已更新，请关闭表单并刷新");
+      setAssessmentHistory(result.data);
+    }).catch(e => { if (!controller.signal.aborted) setError(String(e)); });
+    return () => controller.abort();
+  }, [assessment, student.id, revision]);
+  const corrections = assessment ? assessmentHistory : history.find(item => item.record === record)?.corrections ?? [];
+  const correcting = assessment ? row?.value != null || assessment.published : mode === "correct";
   const advance = assessment ? row?.value === null && !assessment.published : mode === "new";
 
   return <form onSubmit={event => {
     event.preventDefault();
     if (busy) return;
     const button = (event.nativeEvent as SubmitEvent).submitter as HTMLButtonElement;
+    const reason = String(new FormData(event.currentTarget).get("reason") ?? "").trim();
+    if (correcting && !reason) { setError("请填写更正原因"); return; }
     const input = assessment && row
       ? { id: student.id, score: Number(score), assessmentId: assessment.id, classId: row.classId,
-          reason: String(new FormData(event.currentTarget).get("reason") ?? "").trim() }
+          reason }
       : { id: student.id, score: Number(score), mode,
-          ...(mode === "new" ? (round ? { roundId: round.id } : { exam: exam.trim() }) : { record }) };
+          ...(mode === "new" ? (round ? { roundId: round.id } : { exam: exam.trim() }) : { record, reason }) };
     void onSave(input, button?.value === "next");
   }}>
     <label>学生<select aria-label="学生" value={student.id} disabled={busy} onChange={e => {
@@ -89,7 +111,14 @@ export function GradeEntry({ target, targets, student, choices, onSelect, course
           {i + 1}. {item.exam || "未命名考试"} · {item.time} · {item.score} 分
         </option>)}
       </select></label>)}
-    {assessment?.published && <label>更正原因<input name="reason" required maxLength={100} /></label>}
+    {(assessment || mode === "correct") && <section aria-label="历史修改记录">
+      <h3>历史修改记录</h3>
+      {corrections?.length ? <ul>{[...corrections].reverse().map((item, index) => (
+        <li key={index}>{item.time} · {item.actor} · {item.before ?? "未录入"} → {item.after ?? "未录入"}<br />
+          原因：{item.reason || "当时未记录原因"}</li>
+      ))}</ul> : <p>{corrections ? "暂无修改记录" : "正在读取修改记录…"}</p>}
+    </section>}
+    {correcting && <label>更正原因<input name="reason" required maxLength={100} /></label>}
     <label>成绩（0–100）<input required type="number" min="0" max="100" step="any"
       value={score} onChange={event => setScore(event.target.value)} /></label>
     {error && <p role="alert">{error}</p>}
