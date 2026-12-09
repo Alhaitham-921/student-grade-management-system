@@ -1,4 +1,5 @@
-import React from "react";
+import React, { useEffect, useState } from "react";
+import type { ExamProfile, Result, Student } from "./types";
 export function BookIcon() {
   return (
     <svg
@@ -66,16 +67,53 @@ export function StudentDetail({
 export function MyScores({
   student,
   className,
+  revision,
+  api,
 }: {
-  student: import("./types").Student;
+  student: Student;
   className: string;
+  revision: number;
+  api: <T>(url: string) => Promise<Result<T>>;
 }) {
-  const n = student.grades.length;
+  const [selected, setSelected] = useState("");
+  const [result, setResult] = useState<{ revision: number; exams?: ExamProfile[]; error?: string }>();
+  useEffect(() => {
+    let cancelled = false;
+    api<ExamProfile[]>("exam-radar?" + new URLSearchParams({ id: student.id }))
+      .then(({ data }) => {
+        if (!cancelled) setResult({ revision, exams: data.filter(exam => !exam.legacy &&
+          (exam.category || Object.values(exam.scores).some(value => value !== null)))
+          .sort((a, b) => b.date.localeCompare(a.date)) });
+      })
+      .catch(() => { if (!cancelled) setResult({ revision, error: "考试场次读取失败，请刷新后重试。" }); });
+    return () => { cancelled = true; };
+  }, [student.id, revision, api]);
+  const loaded = result?.revision === revision ? result : undefined;
+  const exams = loaded?.exams ?? [];
+  const exam = selected === "current" || !loaded ? undefined
+    : exams.find(item => String(item.id) === selected) ?? exams[0];
+  const grades = exam ? Object.entries(exam.scores).map(([course, score]) => ({
+    course, score, status: exam.statuses?.[course],
+  })) : student.grades.map(grade => ({ ...grade, status: undefined }));
+  const scores = grades.flatMap(grade => grade.score === null ? [] : [grade.score]);
+  const n = scores.length;
   return (
     <>
       <p>
         {student.name}　{student.id}　{className}
       </p>
+      {!loaded && selected !== "current" ? <p role="status">正在读取考试场次…</p> : <>
+      {loaded?.error && <p role="alert">{loaded.error}</p>}
+      <div className="filters">
+        <label>考试场次
+          <select value={exam ? String(exam.id) : "current"} onChange={event => setSelected(event.target.value)}>
+            {exams.map(item => <option key={item.id} value={String(item.id)}>{item.type} · {item.date}</option>)}
+            <option value="current">当前成绩（跨场次）</option>
+          </select>
+        </label>
+      </div>
+      <h2>{exam ? `${exam.type} · ${exam.date}` : "当前成绩（跨场次）"}</h2>
+      {exam?.term && <p>{exam.term}{exam.category && ` · ${exam.category}`}</p>}
       <div className="summary">
         <div>
           <small>已录入科目</small>
@@ -85,7 +123,7 @@ export function MyScores({
           <small>平均分</small>
           <strong>
             {n
-              ? (student.grades.reduce((s, g) => s + g.score, 0) / n).toFixed(2)
+              ? (scores.reduce((sum, score) => sum + score, 0) / n).toFixed(2)
               : "--"}
           </strong>
         </div>
@@ -100,20 +138,21 @@ export function MyScores({
             </tr>
           </thead>
           <tbody>
-            {student.grades.map((g) => (
+            {grades.map((g) => (
               <tr key={g.course}>
                 <td>{g.course}</td>
-                <td>{g.score}</td>
+                <td>{g.score ?? "—"}</td>
                 <td>
-                  <Status value={g.score} />
+                  {g.status ? <span className="status missing">{g.status}</span> : <Status value={g.score} />}
                 </td>
               </tr>
             ))}
           </tbody>
         </table>
-        {!n && <p className="empty">暂无成绩，请等待教师录入。</p>}
+        {!grades.length && <p className="empty">暂无成绩，请等待教师录入。</p>}
       </section>
-      <p>未录入成绩不计入平均分。</p>
+      <p>{exam ? "平均分按本场有分数的科目计算。" : "各科显示当前登记的分数，可能来自不同场次。"}</p>
+      </>}
       <section className="panel">
         <h2>我的班级</h2>
         <p>{className}</p>

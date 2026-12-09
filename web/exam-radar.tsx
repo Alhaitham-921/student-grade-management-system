@@ -1,16 +1,5 @@
 import { useEffect, useState } from "react";
-import type { Snapshot, User } from "./types";
-
-interface Profile {
-  id: string | number;
-  date: string;
-  type: string;
-  scores: Record<string, number | null>;
-  legacy?: boolean;
-  category?: string;
-  term?: string;
-  statuses?: Record<string, string>;
-}
+import type { ExamProfile, Snapshot, User } from "./types";
 
 function RadarPlot({ entries, comparison }: { entries: [string, number | null][]; comparison?: (number | null)[] }) {
   const position = (i: number, value: number) => {
@@ -56,7 +45,7 @@ export function ExamRadar({ data, user, revision, manage }: {
   const [student, setStudent] = useState("");
   const [selection, setSelection] = useState("");
   const [compare, setCompare] = useState(false);
-  const [result, setResult] = useState<{ key: string; rounds: Profile[]; error?: string }>();
+  const [result, setResult] = useState<{ key: string; rounds: ExamProfile[]; error?: string }>();
   const current = data.students.find(s => s.id === student) ?? data.students[0];
   const id = current?.id;
   const key = id + ":" + revision;

@@ -854,6 +854,8 @@ function App() {
                     key={s.id}
                     student={s}
                     className={className(s.classId)}
+                    revision={rev}
+                    api={api}
                   />
                 ))}
               {isGradePage && gradeView === "trend" && <GradeTrend data={data} user={user} revision={rev} />}

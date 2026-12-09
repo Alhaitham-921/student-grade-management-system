@@ -12,6 +12,16 @@ export interface Grade {
   course: string;
   score: number;
 }
+export interface ExamProfile {
+  id: string | number;
+  date: string;
+  type: string;
+  scores: Record<string, number | null>;
+  legacy?: boolean;
+  category?: string;
+  term?: string;
+  statuses?: Record<string, string>;
+}
 export interface ExamRound { id: number; date: string; type: string; courses: string[] }
 export interface Student {
   roundScores?: Record<number, number>;
