@@ -258,10 +258,11 @@ export function mountAssessments(app, { rpc, readCommittedAudit, parseCSV }) {
     const members = [];
     for (const student of snapshot.data.students) {
       if (!classes.some(c => c.id === student.classId)) continue;
+      if (user.role === 1 && !student.teachers.includes(user.username)) continue;
       const teachers = Object.create(null);
       for (const username of student.teachers) {
         const course = teacherCourses.get(username);
-        if (!course) continue;
+        if (!course || (user.role === 1 && course !== user.course)) continue;
         courses.add(course);
         (teachers[course] ??= []).push(username);
       }

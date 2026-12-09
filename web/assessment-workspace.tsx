@@ -27,6 +27,7 @@ function Setup({ data, user, categories, busy, change }: {
           <label>学年学期<input name="term" required maxLength={25} defaultValue={yearStart + "—" + (yearStart + 1) + "学年 第" + (month >= 9 || month <= 2 ? "一" : "二") + "学期"} /></label>
           <label>考试日期<input name="date" type="date" required /></label>
         </div>
+        {user.role === 1 && <p>考试科目：{user.course}。本场只纳入你在所选班级任教的学生。</p>}
         {user.role === 1 && <fieldset><legend>参加班级</legend><div className="assessment-checks">
           {data.classes.filter(c => !c.inactive).map(c => <label key={c.id}><input name="classIds" type="checkbox" value={c.id} />{c.name}</label>)}
         </div></fieldset>}

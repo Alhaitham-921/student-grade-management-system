@@ -108,11 +108,11 @@ export function MyScores({
         <label>考试场次
           <select value={exam ? String(exam.id) : "current"} onChange={event => setSelected(event.target.value)}>
             {exams.map(item => <option key={item.id} value={String(item.id)}>{item.type} · {item.date}</option>)}
-            <option value="current">当前成绩（跨场次）</option>
+            <option value="current">各科当前登记分</option>
           </select>
         </label>
       </div>
-      <h2>{exam ? `${exam.type} · ${exam.date}` : "当前成绩（跨场次）"}</h2>
+      <h2>{exam ? `${exam.type} · ${exam.date}` : "各科当前登记分"}</h2>
       {exam?.term && <p>{exam.term}{exam.category && ` · ${exam.category}`}</p>}
       <div className="summary">
         <div>
@@ -120,7 +120,7 @@ export function MyScores({
           <strong>{n}</strong>
         </div>
         <div>
-          <small>平均分</small>
+          <small>{exam ? "本场平均分" : "当前登记分平均值"}</small>
           <strong>
             {n
               ? (scores.reduce((sum, score) => sum + score, 0) / n).toFixed(2)
@@ -151,7 +151,7 @@ export function MyScores({
         </table>
         {!grades.length && <p className="empty">暂无成绩，请等待教师录入。</p>}
       </section>
-      <p>{exam ? "平均分按本场有分数的科目计算。" : "各科显示当前登记的分数，可能来自不同场次。"}</p>
+      <p>{exam ? "平均分按本场有分数的科目计算。" : "每科显示当前登记的一笔分数，可能来自不同场次。下方各科分数可用于计算当前登记分的平均值。"}</p>
       </>}
       <section className="panel">
         <h2>我的班级</h2>
