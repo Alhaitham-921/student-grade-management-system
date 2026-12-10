@@ -64,29 +64,34 @@ function UserAccounts({ users }: { users: User[] }) {
   const pages = Math.max(1, Math.ceil(accounts.length / pageSize));
   const current = Math.min(page, pages);
   return (
-    <section className="panel">
-      <h2>用户账号</h2>
-      <label>账号类别
-        <select value={role} onChange={e => { setRole(e.target.value); setPage(1); }}>
-          <option value="">全部用户</option>
-          {names.map((name, index) => <option key={name} value={index}>{name}</option>)}
-        </select>
-      </label>
-      <div className="table">
-        <table>
-          <thead><tr><th>账号</th><th>姓名</th><th>类别</th></tr></thead>
-          <tbody>
-            {accounts.slice((current - 1) * pageSize, current * pageSize).map(u => (
-              <tr key={u.username}><td>{u.username}</td><td>{u.name}</td><td>{names[u.role]}</td></tr>
-            ))}
-            {!accounts.length && <tr><td colSpan={3}>暂无此类账号</td></tr>}
-          </tbody>
-        </table>
+    <section className="table accounts-card">
+      <div className="table-heading accounts-heading">
+        <div className="accounts-title">
+          <h2>用户账号</h2>
+          <small>共 {accounts.length} 个账号</small>
+        </div>
+        <label className="inline-filter">账号类别
+          <select value={role} onChange={e => { setRole(e.target.value); setPage(1); }}>
+            <option value="">全部用户</option>
+            {names.map((name, index) => <option key={name} value={index}>{name}</option>)}
+          </select>
+        </label>
       </div>
+      <table>
+        <thead><tr><th>账号</th><th>姓名</th><th>类别</th></tr></thead>
+        <tbody>
+          {accounts.slice((current - 1) * pageSize, current * pageSize).map(u => (
+            <tr key={u.username}><td>{u.username}</td><td>{u.name}</td><td>{names[u.role]}</td></tr>
+          ))}
+          {!accounts.length && <tr><td colSpan={3}>暂无此类账号</td></tr>}
+        </tbody>
+      </table>
       <div className="pagination" aria-label="用户账号分页">
-        <button className="secondary" disabled={current === 1} onClick={() => setPage(current - 1)}>上一页</button>
-        <span aria-live="polite">第 {current} / {pages} 页 · 共 {accounts.length} 个账号</span>
-        <button className="secondary" disabled={current === pages} onClick={() => setPage(current + 1)}>下一页</button>
+        <span aria-live="polite">第 {current} / {pages} 页</span>
+        <span>
+          <button className="secondary" disabled={current === 1} onClick={() => setPage(current - 1)}>上一页</button>
+          <button className="secondary" disabled={current === pages} onClick={() => setPage(current + 1)}>下一页</button>
+        </span>
       </div>
     </section>
   );
@@ -1163,55 +1168,57 @@ function App() {
           {page === "系统管理" && (
             <div className="system-grid">
               <UserAccounts users={data.users} />
-              <section className="panel">
-                <h2>示例数据</h2>
-                <p>补充虚构教师、班级、学生及成绩，保留已有密码和成绩。</p>
-                <button onClick={() => setDrawer({ op: "seed", value: {} })}>
-                  预览并补充示例数据
-                </button>
-              </section>
-              <section className="panel">
-                <h2>操作日志</h2>
-                <button
-                  className="secondary"
-                  onClick={async () => {
-                    try {
-                      const r = await api<string>("audit");
-                      setDrawer({ op: "audit", value: r.data });
-                    } catch (e) {
-                      setError(String(e));
+              <div className="system-side">
+                <section className="panel">
+                  <h2>示例数据</h2>
+                  <p>补充虚构教师、班级、学生及成绩，保留已有密码和成绩。</p>
+                  <button onClick={() => setDrawer({ op: "seed", value: {} })}>
+                    预览并补充示例数据
+                  </button>
+                </section>
+                <section className="panel">
+                  <h2>操作日志</h2>
+                  <button
+                    className="secondary"
+                    onClick={async () => {
+                      try {
+                        const r = await api<string>("audit");
+                        setDrawer({ op: "audit", value: r.data });
+                      } catch (e) {
+                        setError(String(e));
+                      }
+                    }}
+                  >
+                    查看日志
+                  </button>
+                </section>
+                <section className="panel danger">
+                  <h2>危险操作</h2>
+                  <p>操作会影响学生档案及关联数据，请先核对影响范围。</p>
+                  <button
+                    className="secondary"
+                    onClick={() =>
+                      setDrawer({
+                        op: "delete",
+                        value: { id: "", password: "", confirm: "" },
+                      })
                     }
-                  }}
-                >
-                  查看日志
-                </button>
-              </section>
-              <section className="panel danger">
-                <h2>危险操作</h2>
-                <p>操作会影响学生档案及关联数据，请先核对影响范围。</p>
-                <button
-                  className="secondary"
-                  onClick={() =>
-                    setDrawer({
-                      op: "delete",
-                      value: { id: "", password: "", confirm: "" },
-                    })
-                  }
-                >
-                  删除单个学生
-                </button>{" "}
-                <button
-                  className="secondary"
-                  onClick={() =>
-                    setDrawer({
-                      op: "clear",
-                      value: { password: "", confirm: "" },
-                    })
-                  }
-                >
-                  清空学生和教师
-                </button>
-              </section>
+                  >
+                    删除单个学生
+                  </button>{" "}
+                  <button
+                    className="secondary"
+                    onClick={() =>
+                      setDrawer({
+                        op: "clear",
+                        value: { password: "", confirm: "" },
+                      })
+                    }
+                  >
+                    清空学生和教师
+                  </button>
+                </section>
+              </div>
             </div>
           )}
         </main>

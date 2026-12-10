@@ -84,7 +84,7 @@ export function ExamRadar({ data, user, revision, manage }: {
         <h2>{current.name} · {round.type}</h2>
         <p>{round.date} · 已登记 {entries.filter(([course,v]) => v !== null || round.statuses?.[course]).length} / {entries.length} 科</p>
         {round.legacy && <p>历史视图按录入日期和考试名称归集，仅列有具名记录的科目。同科出现多条时标为待核对。</p>}
-        {comparison && <p className="compare-caption">对比 · {comparison.date} {comparison.type}{entries.length >= 3 && "（绿色）"}</p>}
+        {comparison && <p className="compare-caption">对比 · {comparison.date} {comparison.type}{entries.length >= 3 && "（蓝色）"}</p>}
         <div className="radar-layout">
           {entries.length >= 3 && <RadarPlot entries={entries} comparison={comparison && entries.map(([c]) => comparison.scores[c] ?? null)} />}
           <dl className="radar-values">{entries.map(([course, score]) => <div key={course}>
