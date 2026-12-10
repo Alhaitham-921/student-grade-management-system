@@ -1,4 +1,5 @@
 import { useEffect, useState } from "react";
+import { Status } from "./components";
 import { assessmentValue } from "./assessment-types";
 import type { Assessment, AssessmentDetail, AssessmentIndex, AssessmentRow, AssessmentValue, ImportRow } from "./assessment-types";
 import type { Result, Snapshot, User } from "./types";
@@ -270,13 +271,18 @@ export function AssessmentWorkspace({ data, user, revision, api, refresh, showRa
     {user.role !== 2 && <Setup data={data} user={user} categories={index.categories} busy={busy} change={change} />}
     {error && <p className="error" role="alert">{error}</p>}
     {notice && <p className="success" role="status">{notice}</p>}
-    <section className="panel">
+    <section className="panel exam-context">
+      <h2>考试范围</h2>
       {examFilters}
       {user.role === 2 && exam && <div className="actions">
         <a href={endpoint("export", { term: term || exam.term })}>下载本学期成绩单</a>
         <button className="secondary" onClick={showRadar}>查看考核雷达图</button>
       </div>}
-      {exam && <p>{exam.term} · {exam.category} · {exam.published ? "已发布" : "待发布"}</p>}
+      {exam && <div className="exam-context-meta">
+        <strong>{exam.title}</strong><span>{exam.date} · {exam.term} · {exam.category}</span>
+        <span className={"status " + (exam.published ? "pass" : "missing")}>{exam.published ? "已发布" : "待发布"}</span>
+      </div>}
+      {!exam && !error && <p className="empty">{user.role === 2 ? "暂无可查看的已发布考试。" : "当前筛选范围暂无考试。"}</p>}
       {exam && !reportData && <p role="status">正在读取考试成绩…</p>}
     </section>
     {exam && reportData && <>
@@ -307,11 +313,13 @@ export function AssessmentWorkspace({ data, user, revision, api, refresh, showRa
       </section>}
       {(user.role === 2 || course) ? <section className="panel">
         <h2>{user.role === 2 ? "各科成绩与复核" : "成绩明细"}</h2>
-        <div className="table"><table><thead><tr>{user.role !== 2 && <><th>学号</th><th>姓名</th></>}<th>科目</th><th>成绩</th>{user.role !== 2 && <th>名次</th>}<th>复核</th></tr></thead>
+        <div className="table"><table><thead><tr>{user.role !== 2 && <><th>学号</th><th>姓名</th></>}<th>科目</th><th>成绩</th><th className="score-status">状态</th>{user.role !== 2 && <th>名次</th>}<th>复核</th></tr></thead>
           <tbody>{rows.map(r => <tr key={r.student + ":" + r.course}>{user.role !== 2 && <><td>{r.student}</td><td>{r.name}</td></>}
-            <td>{r.course}</td><td>{assessmentValue(r.value)}</td>{user.role !== 2 && <td>{sortable(r.value) >= 0 ? ranked.indexOf(sortable(r.value)) + 1 : "—"}</td>}<td>
+            <td>{r.course}</td><td className="score-value">{assessmentValue(r.value)}</td>
+            <td>{typeof r.value === "string" ? <span className="status missing">{r.value}</span> : <Status value={r.value} />}</td>
+            {user.role !== 2 && <td>{sortable(r.value) >= 0 ? ranked.indexOf(sortable(r.value)) + 1 : "—"}</td>}<td>
               {exam.published && <ReviewForm exam={exam} row={r} user={user} busy={busy} change={change} />}
-            </td></tr>)}</tbody></table></div>
+            </td></tr>)}</tbody></table>{!rows.length && <p className="empty">当前范围暂无成绩记录。</p>}</div>
       </section> : <p>请选择科目后查看本场成绩明细。</p>}
     </>}
   </>;

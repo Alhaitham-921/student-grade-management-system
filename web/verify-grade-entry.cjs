@@ -51,11 +51,40 @@ async function main() {
     for (const [id, name] of [["001", "张三"], ["002", "李四"]]) {
       await action("student", { id, name, classId: 0, teachers: ["T0001"] });
     }
+    function gradeViews(page) {
+      const options = page.getByLabel("查看内容");
+      const tabs = page.getByRole("group", { name: "成绩视图" });
+      return {
+        inputValue: () => options.inputValue(),
+        selectOption: async value => {
+          await options.waitFor({ state: "attached" });
+          if (await options.isVisible()) return options.selectOption(value);
+          const label = await options.locator('option[value="' + value + '"]').innerText();
+          await tabs.getByRole("button", { name: label.trim(), exact: true }).click();
+        },
+      };
+    }
     const adminPage = await admin.newPage();
+    const pageErrors = [];
+    adminPage.on("pageerror", error => pageErrors.push(error.message));
     await adminPage.goto("/");
+    for (const width of [1440, 900, 390]) {
+      await adminPage.setViewportSize({ width, height: 900 });
+      await adminPage.getByRole("heading", { name: "系统首页", exact: true }).waitFor();
+      await adminPage.getByRole("heading", { name: "成绩分布", exact: true }).waitFor();
+      assert(await adminPage.evaluate(() => document.documentElement.scrollWidth <= innerWidth), "首页横向溢出 " + width);
+      if (width === 1440) await adminPage.screenshot({ path: path.join(data, "workspace-home.png"), fullPage: true });
+    }
+    await adminPage.setViewportSize({ width: 1440, height: 900 });
+    for (const label of ["学生管理", "教师管理", "班级管理", "考试管理", "系统管理", "账号设置"]) {
+      await adminPage.getByRole("navigation").getByRole("button", { name: label, exact: true }).click();
+      await adminPage.getByRole("heading", { name: label, exact: true }).waitFor();
+      assert(await adminPage.evaluate(() => document.documentElement.scrollWidth <= innerWidth), label + "横向溢出");
+    }
+    assert.deepEqual(pageErrors, []);
     await adminPage.getByRole("navigation").getByRole("button", { name: "成绩查询", exact: true }).click();
     const adminPanel = adminPage.getByRole("region", { name: "成绩查询面板" });
-    const adminView = adminPanel.getByLabel("查看内容");
+    const adminView = gradeViews(adminPage);
     assert.equal(await adminView.inputValue(), "details");
     await adminView.selectOption("statistics");
     await adminPanel.getByText("请选择统计科目。").waitFor();
@@ -98,6 +127,7 @@ async function main() {
     const exams = form.getByLabel("选择考试");
     await exams.locator("option").first().waitFor({ state: "attached" });
     await exams.selectOption({ index: 0 });
+    await form.getByLabel("更正原因").fill("核对试卷后更正");
     await score.fill("86");
     await form.getByRole("button", { name: "保存", exact: true }).click();
     await form.waitFor({ state: "hidden" });
@@ -183,7 +213,7 @@ async function main() {
       assert.equal(await panel.getByLabel("查看内容").inputValue(), "details");
       await panel.getByRole("table").waitFor();
       assert.equal(await viewer.getByRole("navigation").getByText("考核雷达图").count(), 0);
-      await panel.getByLabel("查看内容").selectOption("radar");
+      await gradeViews(viewer).selectOption("radar");
       await viewer.getByLabel("查看考核轮次").selectOption(String(weekly.id));
       await viewer.getByRole("img", { name: /本轮各科成绩雷达图/ }).waitFor();
       assert.deepEqual((await viewer.locator(".radar-values dd").allTextContents()).sort(), ["0 分","81 分","未录入"].sort());
@@ -200,10 +230,10 @@ async function main() {
     })).json();
     const original = languageHistory.data.find(item => item.roundId === weekly.id);
     assert.equal((await submit(language, { id: "001", mode: "correct", record: original.record, score: 85 })).status(), 200);
-    await pupilPage.setViewportSize({ width: 390, height: 844 });
     await pupilPage.emulateMedia({ reducedMotion: "no-preference" });
+    await pupilPage.setViewportSize({ width: 390, height: 844 });
     await pupilPage.reload();
-    const pupilView = pupilPage.getByLabel("查看内容");
+    const pupilView = gradeViews(pupilPage);
     await pupilView.selectOption("ranking");
     assert(await pupilPage.getByLabel("考试场次", { exact: true }).isDisabled());
     await pupilPage.getByLabel("科目", { exact: true }).selectOption("数学");
@@ -277,7 +307,7 @@ async function main() {
     await change(unsignedAdmin, { kind: "publish", id });
     assert.equal(await teacherPage.locator(".assessment-distribution").count(), 0);
     await teacherPage.getByRole("button", { name: "成绩管理", exact: true }).click();
-    const teacherView = teacherPage.getByLabel("查看内容");
+    const teacherView = gradeViews(teacherPage);
     await teacherView.selectOption("statistics");
     await teacherPage.getByRole("columnheader", { name: "排名" }).waitFor();
     await teacherView.selectOption("distribution");
@@ -286,7 +316,7 @@ async function main() {
     await teacherPage.getByText("0.0 分 · 1 人", { exact: true }).waitFor();
     assert.equal(await teacherPage.locator(".assessment-distribution").count(), 0);
     await teacherView.selectOption("trend");
-    await teacherPage.locator(".grade-trend polyline").waitFor();
+    await teacherPage.locator(".grade-trend polyline").waitFor({ state: "attached" });
     assert.equal(await teacherPage.locator(".grade-trend circle").count(), 2);
     await teacherPage.getByLabel("考试类别").selectOption("周测");
     await teacherPage.getByText("当前仅有一场考试有分数。").waitFor();
@@ -357,6 +387,11 @@ async function main() {
     await queryExam.selectOption(secondId);
     const firstResult = queryPage.getByRole("row").filter({ hasText: "001" });
     await firstResult.getByRole("cell", { name: "72", exact: true }).waitFor();
+    await queryPage.getByRole("button", { name: "数学成绩", exact: true }).click();
+    assert.equal(await queryPage.getByRole("columnheader", { name: "数学成绩", exact: true }).getAttribute("aria-sort"), "descending");
+    await queryPage.getByLabel("搜索学号或姓名").fill("002");
+    assert.deepEqual(await queryPage.locator("tbody tr td:first-child").allTextContents(), ["002"]);
+    await queryPage.getByLabel("搜索学号或姓名").clear();
     await queryExam.selectOption(id);
     await firstResult.getByRole("cell", { name: "86", exact: true }).waitFor();
     await queryCourse.selectOption("语文");
@@ -364,7 +399,7 @@ async function main() {
     assert.equal(await queryExam.locator('option[value="' + secondId + '"]').count(), 0);
     await queryExam.selectOption(String(weekly.id));
     await firstResult.getByRole("cell", { name: "85", exact: true }).waitFor();
-    await queryPage.getByLabel("查看内容").selectOption("statistics");
+    await gradeViews(queryPage).selectOption("statistics");
     await queryCourse.selectOption("数学");
     await queryExam.selectOption(secondId);
     const rankedRows = queryPage.getByRole("table").locator("tbody tr");
@@ -379,7 +414,7 @@ async function main() {
     await change(unsignedAdmin, { kind: "publish", id: secondId });
     const rankingPage = await pupil.context.newPage();
     await rankingPage.goto("/");
-    await rankingPage.getByLabel("查看内容").selectOption("ranking");
+    await gradeViews(rankingPage).selectOption("ranking");
     await rankingPage.getByLabel("科目", { exact: true }).selectOption("数学");
     await rankingPage.getByLabel("考试场次", { exact: true }).selectOption(secondId);
     await rankingPage.getByText("第 2 名（2 人参评）", { exact: true }).waitFor();
@@ -405,8 +440,9 @@ async function main() {
       ["函数综合小测", "2026-12-07", 84.5, 2],
     ]);
     await teacherPage.getByRole("button", { name: "刷新", exact: true }).click();
-    await teacherPage.locator(".grade-trend polyline").waitFor();
+    await teacherPage.locator(".grade-trend polyline").waitFor({ state: "attached" });
     assert.equal(await teacherPage.locator(".grade-trend circle").count(), 2);
+    await pupilPage.setViewportSize({ width: 390, height: 844 });
     await pupilPage.reload();
     await pupilPage.getByRole("button", { name: "打开导航" }).click();
     await pupilPage.getByRole("button", { name: "考试成绩", exact: true }).click();
@@ -423,6 +459,13 @@ async function main() {
     assert.equal(allDetail.data.groups.length, 4);
     assert(allDetail.data.groups.every(g => g.done === 0 && !g.submitted));
     assert(!(await list(pupil)).some(e => e.id === allExam.id));
+    const overview = await admin.newPage();
+    overview.on("pageerror", error => pageErrors.push(error.message));
+    await overview.goto("/");
+    await overview.locator(".chart-fill").last().waitFor();
+    assert(await overview.locator(".exam-list li").count());
+    await overview.screenshot({ path: path.join(data, "workspace-overview.png"), fullPage: true });
+    assert.deepEqual(pageErrors, []);
     console.log("PASS: custom category and assessment, CSV validation and atomic import, permissions, draft isolation, approval, review, transfer archive and comparison");
     console.log("PASS: shared rounds, independent subjects, duplicate protection, zero and missing scores, teacher/student radar, reduced motion, scope isolation");
     console.log("PASS: zero score, next student, reload, historical correction, CSV preview and overwrite, audit");

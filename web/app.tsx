@@ -1,10 +1,12 @@
+import { Dashboard, Metrics, ScoreDistribution, scoreSummary } from "./dashboard";
+import { Navigation } from "./navigation";
 import { AssessmentWorkspace } from "./assessment-workspace";
 import { ExamRadar } from "./exam-radar";
 import { GradeEntry, gradeTargetCategory, gradeTargetLabel, type GradeInput, type GradeTarget } from "./grade-entry";
 import { BookIcon, Status, MyScores } from "./components";
 import { ClassRanking } from "./class-ranking";
 import { GradeTrend } from "./grade-trend";
-import React, { useState, useEffect } from "react";
+import React, { useState, useEffect, useRef } from "react";
 import { createRoot } from "react-dom/client";
 import type { User, Student, Snapshot, Result } from "./types";
 import type { GradingExam, ScopedGrades } from "./assessment-types";
@@ -26,6 +28,20 @@ async function api<T>(url: string, body?: unknown): Promise<Result<T>> {
   if (j.error) throw Error(j.error);
   return j;
 }
+const pageDescriptions: Record<string, string> = {
+  系统首页: "查看全校成绩概况、科目表现和近期考试。",
+  学生管理: "按班级查找学生，维护档案及授课教师。",
+  教师管理: "查看教师账号、任教科目和授权范围。",
+  班级管理: "维护班级名称、状态及授课教师。",
+  成绩查询: "按科目、班级和考试查阅成绩与统计。",
+  成绩管理: "核对任教科目的成绩进度，录入或更正成绩。",
+  我的成绩: "查看个人成绩、变化趋势及班级排名。",
+  考试管理: "安排考试，跟进成绩登记、提交与发布。",
+  考试成绩: "查看已发布的考试成绩及复核进度。",
+  授权学生: "查阅已授权学生的档案与成绩。",
+  系统管理: "查看账号、操作日志并维护系统数据。",
+  账号设置: "管理当前账号的登录密码。",
+};
 const names = ["管理员", "教师", "学生"];
 const gradeViews = {
   details: "成绩明细",
@@ -99,9 +115,16 @@ function App() {
     [gradeScope, setGradeScope] = useState("auto"),
     [missingOnly, setMissingOnly] = useState(false),
     [index, setIndex] = useState(1),
+    [sort, setSort] = useState<{ key: "id" | "name" | "score"; descending: boolean }>(),
+    [loading, setLoading] = useState(false),
     [drawer, setDrawer] = useState<{ op: string; value: any } | null>(null),
     [busy, setBusy] = useState(false),
     [menu, setMenu] = useState(false);
+  const dialog = useRef<HTMLDialogElement>(null);
+  const hasDrawer = !!drawer;
+  useEffect(() => {
+    if (hasDrawer) dialog.current?.showModal();
+  }, [hasDrawer]);
   const gradePage = user?.role === 0 ? "成绩查询" : user?.role === 1 ? "成绩管理" : "我的成绩";
   const nav =
     user?.role === 0
@@ -119,12 +142,15 @@ function App() {
         ? [gradePage, "考试管理", "授权学生", "账号设置"]
         : [gradePage, "考试成绩", "账号设置"];
   async function refresh() {
+    setLoading(true);
     try {
       const r = await api<Snapshot>("snapshot");
       setData(r.data);
       setRev(r.revision);
     } catch (e) {
       setError(String(e));
+    } finally {
+      setLoading(false);
     }
   }
   useEffect(() => {
@@ -256,6 +282,14 @@ function App() {
   };
   const missing = matched.filter(s => gradeValue(s) === null);
   const rows = missingOnly && page === "成绩管理" ? missing : matched;
+  const sortedRows = sort ? [...rows].sort((a, b) => {
+    if (sort.key === "score") {
+      const first = score(a), second = score(b);
+      if (first === null || second === null) return Number(first === null) - Number(second === null);
+      return (first - second) * (sort.descending ? -1 : 1);
+    }
+    return a[sort.key].localeCompare(b[sort.key], "zh-CN", { numeric: true }) * (sort.descending ? -1 : 1);
+  }) : rows;
   const tablePage = Math.min(index, Math.max(1, Math.ceil(rows.length / 10)));
   const allTargets = [...scheduledTargets, independentGrades];
   const gradeCategories = [...new Set(allTargets.map(gradeTargetCategory))];
@@ -324,6 +358,7 @@ function App() {
   }
   function changePage(n: string, view: GradeView = "details") {
     setPage(n);
+    setSort(undefined);
     setGradeView(view);
     setMissingOnly(false);
     setIndex(1);
@@ -336,6 +371,12 @@ function App() {
   if (!user)
     return (
       <div className="login">
+        <div className="login-context">
+          <span className="brand-symbol"><BookIcon /></span>
+          <h2>学生成绩<br />管理系统</h2>
+          <p>查阅学习表现，管理成绩与考试。</p>
+          <ul><li>学生与班级档案</li><li>考试与成绩记录</li><li>成绩分析与班级排名</li></ul>
+        </div>
         <form
           onSubmit={async (e) => {
             e.preventDefault();
@@ -359,7 +400,7 @@ function App() {
           <div className="mark">
             <BookIcon />
           </div>
-          <h1>学生成绩管理系统</h1>
+          <h1>登录工作台</h1>
           <p>{portableDemo ? "演示工作区 · 九年级样例数据" : "使用管理员账号、教师工号或学生学号登录"}</p>
           <label>
             账号
@@ -392,11 +433,12 @@ function App() {
       </div>
     );
   const filter = (
-    <div className="filters">
+    <div className="filters grade-filters">
       {user.role !== 2 && page !== "学生管理" && (
         <label>科目
           {user.role === 1 ? <input aria-label="科目" disabled value={user.course} /> : (
             <select aria-label="科目" value={course} onChange={(e) => {
+              setSort(undefined);
               setCourse(e.target.value);
               setQueryExamId("");
               setCls("");
@@ -473,6 +515,7 @@ function App() {
           ))}
         </select>
       </label>
+      <label className="search-field">搜索学生
       <input
         aria-label="搜索学号或姓名"
         placeholder="搜索学号或姓名"
@@ -481,7 +524,7 @@ function App() {
           setQuery(e.target.value);
           setIndex(1);
         }}
-      />
+      /></label>
       {page === "成绩管理" && gradeView === "details" && <button
         className={missingOnly ? undefined : "secondary"} aria-pressed={missingOnly}
         onClick={() => { setMissingOnly(!missingOnly); setIndex(1); }}>
@@ -496,6 +539,7 @@ function App() {
           setQueryExamId("");
           setGradeCategory("");
           setMissingOnly(false);
+          setSort(undefined);
           setIndex(1);
         }}
       >
@@ -516,28 +560,13 @@ function App() {
   ].includes(page) || (showGradeDetails && user.role !== 2);
   return (
     <>
-      <aside className={menu ? "open" : ""}>
+      {menu && <button className="nav-backdrop" aria-label="关闭导航" onClick={() => setMenu(false)} />}
+      <aside id="workspace-nav" className={menu ? "open" : ""}>
         <div className="brand">
-          <span>
-            <BookIcon />
-          </span>
-          学生成绩
-          <br />
-          管理系统
+          <span className="brand-symbol"><BookIcon /></span>
+          <div>学生成绩管理系统<small>{portableDemo ? "演示工作区" : names[user.role] + "工作台"}</small></div>
         </div>
-        <p>{portableDemo && "演示 · "}{names[user.role]}工作台</p>
-        <nav>
-          {nav.map((n) => (
-            <button
-              key={n}
-              className={page === n ? "active" : ""}
-              disabled={user.mustChangePassword && n !== "账号设置"}
-              onClick={() => changePage(n)}
-            >
-              {n}
-            </button>
-          ))}
-        </nav>
+        <Navigation pages={nav} active={page} locked={user.mustChangePassword} navigate={changePage} />
         <footer>
           <strong>{user.name}</strong>
           <small>
@@ -570,27 +599,22 @@ function App() {
           <button
             className="mobile secondary"
             aria-label="打开导航"
+            aria-expanded={menu}
+            aria-controls="workspace-nav"
             onClick={() => setMenu(!menu)}
           >
-            ☰
+            <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 6h16M4 12h16M4 18h16" /></svg>
           </button>
-          {names[user.role]}工作台 / {page}
-          <span>{user.name}</span>
+          <div className="breadcrumbs">{names[user.role]}工作台 <span aria-hidden="true">/</span> <strong>{page}</strong></div>
+          <button className="profile secondary" onClick={() => changePage("账号设置")} aria-label={"账号设置，" + user.name}>
+            <span aria-hidden="true">{user.name.slice(0, 1)}</span><strong>{user.name}</strong>
+          </button>
         </header>
         <main>
           <div className="title">
             <div>
               <h1>{page}</h1>
-              <p>
-                {user.role === 1
-                  ? "管理任教科目成绩，查看授权学生的学习情况"
-                  : user.role === 2
-                    ? "查看本人学习成绩与班级信息"
-                    : page === "班级管理"
-                      ? "设置班级名称和状态，管理班内学生的授课教师"
-                      : page === "系统管理" ? "查看用户账号和操作日志，管理系统数据"
-                        : page === "成绩查询" ? "查询全校成绩" : "管理学校档案与成绩"}
-              </p>
+              <p>{pageDescriptions[page]}</p>
             </div>
             <div className="actions">
               {page === "学生管理" && (
@@ -692,10 +716,10 @@ function App() {
               )}
               <button
                 className="secondary"
-                disabled={busy || user.mustChangePassword}
+                disabled={busy || loading || user.mustChangePassword}
                 onClick={() => void refresh()}
               >
-                刷新
+                {loading ? "正在刷新…" : "刷新"}
               </button>
             </div>
           </div>
@@ -711,40 +735,11 @@ function App() {
           )}
           {(page === "考试管理" || page === "考试成绩") && <AssessmentWorkspace data={data} user={user} revision={rev}
             api={api} refresh={refresh} showRadar={() => changePage(gradePage, "radar")} />}
-          {page === "系统首页" && (
-            <>
-              <div className="summary">
-                {[
-                  ["学生", data.students.length],
-                  ["教师", data.users.filter((u) => u.role === 1).length],
-                  ["班级", data.classes.length],
-                  [
-                    "成绩记录",
-                    data.students.reduce((n, s) => n + s.grades.length, 0),
-                  ],
-                ].map(([k, v]) => (
-                  <div key={k}>
-                    <small>{k}</small>
-                    <strong>{v}</strong>
-                  </div>
-                ))}
-              </div>
-              <h2>管理入口</h2>
-              <div className="quick">
-                {nav.slice(1, 7).map((n) => (
-                  <button
-                    className="secondary"
-                    key={n}
-                    onClick={() => changePage(n)}
-                  >
-                    {n}
-                  </button>
-                ))}
-              </div>
-            </>
-          )}
+          {loading && !data.students.length && <p className="load-state" role="status">正在读取工作区数据…</p>}
+          {page === "系统首页" && <Dashboard data={data} courses={courses} navigate={changePage} />}
           {page === "教师管理" && (
             <section className="table">
+              <div className="table-heading"><h2>教师名册</h2><small>{data.users.filter(u => u.role === 1).length} 名教师</small></div>
               <table>
                 <thead>
                   <tr>
@@ -788,6 +783,7 @@ function App() {
           )}
           {page === "班级管理" && (
             <section className="table">
+              <div className="table-heading"><h2>班级名册</h2><small>{data.classes.filter(c => !c.inactive).length} 个启用班级</small></div>
               <table>
                 <thead>
                   <tr>
@@ -811,7 +807,7 @@ function App() {
                       <td>
                         {members.length}
                       </td>
-                      <td>{c.inactive ? "停用" : "启用"}</td>
+                      <td><span className={"status " + (c.inactive ? "missing" : "pass")}>{c.inactive ? "停用" : "启用"}</span></td>
                       <td>{teachers.length ? teachers.map(u => (
                         <div key={u.username}>{u.name} · {u.course}（{u.count}/{members.length} 人）</div>
                       )) : "未分配"}</td>
@@ -840,9 +836,15 @@ function App() {
             </section>
           )}
           {(isGradePage || studentTable) && (
-            <section className={isGradePage ? "panel grade-query" : undefined}
+            <section className={isGradePage ? "grade-query" : undefined}
               aria-label={isGradePage ? "成绩查询面板" : undefined}>
               {isGradePage && (
+                <div className="grade-view-bar">
+                  <div className="grade-tabs" role="group" aria-label="成绩视图">
+                    {viewOptions.map(view => <button key={view} type="button" aria-pressed={gradeView === view} onClick={() => setGradeView(view)}>
+                      {view === "statistics" && user.role === 1 ? "班级统计与排名" : gradeViews[view]}
+                    </button>)}
+                  </div>
                 <label className="grade-view-picker">
                   查看内容
                   <select value={gradeView} onChange={(e) => setGradeView(e.target.value as GradeView)}>
@@ -851,6 +853,7 @@ function App() {
                     </option>)}
                   </select>
                 </label>
+                </div>
               )}
               {showGradeDetails && user.role === 2 &&
                 rows.map((s) => (
@@ -878,47 +881,42 @@ function App() {
                 <p className="grade-entry-course">当前成绩取自学生档案，同科分数也可能来自不同场次。</p>}
               {studentTable && showScopedGrades && (
                 <>
-                  {user.role === 1 && (
-                    <div className="summary">
-                      <div>
-                        <small>当前筛选学生</small>
-                        <strong>{matched.length}</strong>
-                      </div>
-                      <div>
-                        <small>已录入</small>
-                        <strong>
-                          {matched.length - missing.length}
-                        </strong>
-                      </div>
-                      <div>
-                        <small>未录入</small><strong>{missing.length}</strong>
-                      </div>
-                      <div>
-                        <small>当前科目</small>
-                        <strong>{user.course}</strong>
-                      </div>
-                    </div>
-                  )}
-                  <section className="table">
+                  {showGradeDetails && selectedCourse && <Metrics items={[
+                    { label: "当前筛选学生", value: matched.length },
+                    { label: "已登记", value: matched.length - missing.length, detail: "含缺考、缓考" },
+                    { label: "未录入", value: missing.length },
+                    { label: "平均分", value: scoreSummary(matched.flatMap(s => { const value = score(s); return value === null ? [] : [value]; })).average },
+                  ]} />}
+                  <section className="table student-grid">
+                    <div className="table-heading"><h2>{showGradeDetails ? "成绩明细" : "学生名单"}</h2><small>共 {rows.length} 名学生</small></div>
                     <table>
                       <thead>
                         <tr>
-                          <th>学号</th>
-                          <th>姓名</th>
+                          {([["id", "学号"], ["name", "姓名"]] as const).map(([key, label]) =>
+                            <th key={key} aria-sort={sort?.key === key ? sort.descending ? "descending" : "ascending" : "none"}>
+                              <button className="sort-button" onClick={() => {
+                                setSort({ key, descending: sort?.key === key && !sort.descending });
+                                setIndex(1);
+                              }}>{label}<span aria-hidden="true">{sort?.key === key ? sort.descending ? "↓" : "↑" : "↕"}</span></button>
+                            </th>) }
                           <th>班级</th>
-                          <th>
-                            {page === "学生管理"
+                          <th aria-sort={showGradeDetails && selectedCourse ? sort?.key === "score" ? sort.descending ? "descending" : "ascending" : "none" : undefined}>
+                            {showGradeDetails && selectedCourse ? <button className="sort-button" onClick={() => {
+                              setSort({ key: "score", descending: sort?.key !== "score" || !sort.descending });
+                              setIndex(1);
+                            }}>{selectedCourse}成绩<span aria-hidden="true">{sort?.key === "score" ? sort.descending ? "↓" : "↑" : "↕"}</span></button> :
+                            page === "学生管理"
                               ? "授课教师"
                               : selectedCourse
                                 ? selectedCourse + "成绩"
                                 : "完整成绩"}
                           </th>
-                          {user.role === 1 && <th className="score-status">状态</th>}
+                          {(user.role === 1 || (showGradeDetails && selectedCourse)) && <th className="score-status">状态</th>}
                           {user.role !== 2 && <th>操作</th>}
                         </tr>
                       </thead>
                       <tbody>
-                        {rows.slice((tablePage - 1) * 10, tablePage * 10).map((s) => (
+                        {sortedRows.slice((tablePage - 1) * 10, tablePage * 10).map((s) => (
                           <tr key={s.id}>
                             <td>{s.id}</td>
                             <td>
@@ -945,8 +943,8 @@ function App() {
                                 <span
                                   className={
                                     score(s) !== null && score(s)! < 60
-                                      ? "fail"
-                                      : ""
+                                      ? "score-value fail"
+                                      : "score-value"
                                   }
                                 >
                                   {gradeValue(s) ?? "未录入"}
@@ -959,7 +957,7 @@ function App() {
                                 "未录入"
                               )}
                             </td>
-                            {user.role === 1 && (
+                            {(user.role === 1 || (showGradeDetails && selectedCourse)) && (
                               <td>
                                 {typeof gradeValue(s) === "string"
                                   ? <span className="status missing">{gradeValue(s)}</span> : <Status value={score(s)} />}
@@ -1004,7 +1002,7 @@ function App() {
                       </p>
                     )}
                     <div className="pagination">
-                      共 {rows.length} 名学生
+                      <span>{rows.length ? `显示 ${(tablePage - 1) * 10 + 1}–${Math.min(tablePage * 10, rows.length)} 项` : "0 项"}</span>
                       <span>
                         <button
                           className="secondary"
@@ -1080,6 +1078,7 @@ function App() {
                               </div>
                             ))}
                           </div>
+                          <ScoreDistribution scores={values} />
                           <section className="table">
                             <table>
                               <thead>
@@ -1130,6 +1129,7 @@ function App() {
               {user.mustChangePassword && (
                 <p className="error">首次登录必须修改默认管理员密码。</p>
               )}
+              <h2>修改登录密码</h2>
               <label>
                 当前密码
                 <input
@@ -1161,7 +1161,8 @@ function App() {
             </form>
           )}
           {page === "系统管理" && (
-            <>
+            <div className="system-grid">
+              <UserAccounts users={data.users} />
               <section className="panel">
                 <h2>示例数据</h2>
                 <p>补充虚构教师、班级、学生及成绩，保留已有密码和成绩。</p>
@@ -1169,7 +1170,6 @@ function App() {
                   预览并补充示例数据
                 </button>
               </section>
-              <UserAccounts users={data.users} />
               <section className="panel">
                 <h2>操作日志</h2>
                 <button
@@ -1212,17 +1212,19 @@ function App() {
                   清空学生和教师
                 </button>
               </section>
-            </>
+            </div>
           )}
         </main>
       </div>
       {drawer && (
-        <div className="overlay">
-          <section
+          <dialog
+            ref={dialog}
             className="drawer"
-            role="dialog"
-            aria-modal="true"
-            aria-label="操作表单"
+            aria-labelledby="drawer-title"
+            onCancel={event => {
+              event.preventDefault();
+              if (!busy) setDrawer(null);
+            }}
           >
             <button
               className="close secondary"
@@ -1232,7 +1234,7 @@ function App() {
             >
               ×
             </button>
-            <h2>
+            <h2 id="drawer-title">
               {
                 (
                   {
@@ -1526,8 +1528,7 @@ function App() {
                 </div>
               </form>
             )}
-          </section>
-        </div>
+          </dialog>
       )}
     </>
   );

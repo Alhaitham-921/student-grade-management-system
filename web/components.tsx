@@ -22,10 +22,10 @@ export function Status({ value }: { value: number | null }) {
   return (
     <span
       className={
-        "status " + (value === null ? "missing" : value < 60 ? "low" : "pass")
+        "status " + (value === null ? "missing" : value < 60 ? "low" : value >= 90 ? "excellent" : "pass")
       }
     >
-      {value === null ? "未录入" : value < 60 ? "不及格" : "已录入"}
+      {value === null ? "未录入" : value < 60 ? "不及格" : value >= 90 ? "优秀" : "及格"}
     </span>
   );
 }
