@@ -11,7 +11,12 @@ import { fileURLToPath } from "node:url";
 const root = path.dirname(fileURLToPath(import.meta.url));
 if (!process.env.SGMS_WORKER || !process.env.SGMS_DATA)
   throw Error("请使用项目根目录的启动网页端.ps1");
-const child = spawn(process.env.SGMS_WORKER, [], {
+const host = process.env.HOST || "127.0.0.1";
+const portableMode = process.env.SGMS_PORTABLE_MODE;
+const portableDemo = portableMode === "demo";
+if (portableMode && host !== "127.0.0.1")
+  throw Error("便携版只能监听本机地址");
+const child = spawn(process.env.SGMS_WORKER, portableDemo ? ["--portable-demo"] : [], {
   cwd: process.env.SGMS_DATA,
   windowsHide: true,
   shell: false,
@@ -87,6 +92,7 @@ app.disable("x-powered-by");
 app.use(express.json({ limit: "9mb" }));
 app.use(
   session({
+    ...(portableMode && { name: portableDemo ? "sgms.demo.sid" : "sgms.local.sid" }),
     secret: randomBytes(32).toString("hex"),
     resave: false,
     saveUninitialized: false,
@@ -117,6 +123,7 @@ app.get("/api/session", (req, res) =>
     csrf: req.session.csrf,
     revision: latestRevision,
     testMode: process.env.SGMS_DEMO === "1",
+    portableDemo,
   }),
 );
 app.post("/api/login", async (req, res, next) => {
@@ -675,15 +682,20 @@ app.use((e, req, res, next) => {
   console.error(e.message);
   res.status(e.status || 503).json({ error: "服务异常：" + e.message });
 });
-const server = app.listen(
-  Number(process.env.PORT || 3000),
-  process.env.HOST || "127.0.0.1",
-  () =>
+const server = app.listen(Number(process.env.PORT || 3000), host, () => {
+    const { port } = server.address();
     console.log(
-      `学生成绩管理系统：http://localhost:${process.env.PORT || 3000} （数据：${process.env.SGMS_DATA}）`,
-    ),
-);
-process.on("SIGINT", () => {
-  server.close();
-  child.stdin.end();
+      `学生成绩管理系统：http://localhost:${port} （数据：${process.env.SGMS_DATA}）`,
+    );
+    if (portableMode) console.log("SGMS_READY " + port);
 });
+function stop() {
+  if (portableMode) process.stdin.pause();
+  server.close(() => child.stdin.end());
+}
+process.on("SIGINT", stop);
+if (portableMode) {
+  process.stdin.once("end", stop);
+  process.stdin.resume();
+  child.once("exit", () => stop());
+}

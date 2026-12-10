@@ -48,6 +48,7 @@ export interface Snapshot {
   classRanking?: Pick<Student, "id" | "name" | "grades">[];
 }
 export interface Result<T> {
+  portableDemo?: boolean;
   data: T;
   revision: number;
   error?: string;

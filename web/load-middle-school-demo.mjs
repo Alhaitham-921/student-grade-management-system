@@ -2,9 +2,10 @@ import assert from "node:assert/strict";
 
 const port = Number(process.env.PORT || 3200);
 const base = "http://127.0.0.1:" + port + "/api/";
-const adminPassword = process.env.SGMS_DEMO_ADMIN_PASSWORD;
+const portable = process.env.SGMS_PORTABLE_MODE === "demo";
+const adminPassword = portable ? "admin" : process.env.SGMS_DEMO_ADMIN_PASSWORD;
 const teacherPassword = process.env.SGMS_DEMO_TEACHER_PASSWORD;
-for (const password of [adminPassword, teacherPassword]) {
+for (const password of portable ? [teacherPassword] : [adminPassword, teacherPassword]) {
   assert(password && password !== "admin" && Buffer.byteLength(password) >= 6 && Buffer.byteLength(password) <= 19,
     "请配置 6 至 19 字节的独立演示密码");
 }
@@ -20,13 +21,13 @@ const subjects = [
   ["生物", "罗青禾", "方栩宁"],
 ];
 let counter = 2700;
-const teachersByCourse = subjects.map(([course, ...names]) => names.map(name => ({
+const teachersByCourse = subjects.map(([course, ...names]) => (portable ? names.slice(0, 1) : names).map(name => ({
   id: "T" + ++counter, name, course,
 })));
 const surnames = "赵钱孙李周吴郑王冯陈褚卫蒋沈韩杨朱秦许何吕施张孔曹严金陶姜戚谢邹喻柏余潘葛奚范彭";
 const givenNames = ["雨桐", "思远", "若溪", "星宇", "知夏", "明轩", "书瑶", "晨安", "雅宁", "云舒",
   "景初", "沐阳", "以棠", "念安", "嘉禾", "泽宇"];
-const classes = [39, 40, 41, 40, 39, 40, 41].map((size, group) => ({
+const classes = (portable ? [10, 10, 10] : [39, 40, 41, 40, 39, 40, 41]).map((size, group) => ({
   name: "九年级" + (group + 1) + "班",
   teachers: teachersByCourse.map((list, subject) => list[(group + subject) % list.length]),
   students: Array.from({ length: size }, (_, index) => ({
@@ -69,6 +70,8 @@ class Client {
 }
 
 function score(group, student, subject, round) {
+  if (portable && round === 3 && group === 0 && subject === 1 && student === 4) return "缺考";
+  if (portable && round === 3 && group === 0 && subject === 1 && student === 5) return "缓考";
   if (student > 3 && (student * 29 + group * 7 + subject * 17 + round * 13) % 193 === 0) return "缺考";
   if (student > 3 && (student * 17 + group * 11 + subject * 7 + round * 19) % 257 === 0) return "缓考";
   if (student === 3 && group === 2 && subject === 5 && round === 3) return 0;
@@ -88,9 +91,11 @@ const exams = [
 ];
 
 const admin = new Client();
-assert.equal((await admin.request("session")).testMode, true, "请使用全新独立演示服务");
-assert.equal((await admin.login("admin", "admin")).mustChangePassword, true, "全新演示库需保留初始管理员");
-await admin.action("password", { oldPassword: "admin", password: adminPassword });
+const session = await admin.request("session");
+assert.equal(session.testMode, true, "请使用全新独立演示服务");
+assert.equal(session.portableDemo, portable, "演示服务模式不匹配");
+assert.equal((await admin.login("admin", "admin")).mustChangePassword, !portable);
+if (!portable) await admin.action("password", { oldPassword: "admin", password: adminPassword });
 const initial = await admin.request("snapshot");
 assert.equal(initial.users.length, 1);
 assert.equal(initial.classes.length, 0);
@@ -107,9 +112,10 @@ for (const group of classes) {
   console.log(group.name + "：" + group.students.length + " 人，已分配九科教师");
 }
 const snapshot = await admin.request("snapshot");
-assert.equal(snapshot.students.length, 280);
-assert.equal(snapshot.users.length, 302);
-assert.equal(snapshot.classes.length, 7);
+const studentCount = classes.reduce((total, group) => total + group.students.length, 0);
+assert.equal(snapshot.students.length, studentCount);
+assert.equal(snapshot.users.length, 1 + studentCount + teachersByCourse.flat().length);
+assert.equal(snapshot.classes.length, classes.length);
 assert(snapshot.students.every(s => s.teachers.length === 9));
 
 const clients = new Map();
@@ -150,10 +156,10 @@ for (let round = 0; round < 4; round++) {
   }
   await admin.change("publish", { id: exam.id });
   const { groups } = await admin.request("assessments/detail?id=" + exam.id);
-  assert.equal(groups.length, 63);
-  assert.equal(groups.reduce((sum, group) => sum + group.done, 0), 2520);
+  assert.equal(groups.length, classes.length * subjects.length);
+  assert.equal(groups.reduce((sum, group) => sum + group.done, 0), studentCount * subjects.length);
   assert(groups.every(group => group.submitted && group.done === group.total));
-  console.log(exam.title + "：2,520 条成绩和考试状态，已发布");
+  console.log(exam.title + "：" + studentCount * subjects.length + " 条成绩和考试状态，已发布");
 }
 
 const draft = exams[4];
@@ -179,7 +185,7 @@ await importGrades(mathClient, mathGroup, mathSubject,
 await mathClient.change("submit", { id: topic.id, classId: mathGroup.id });
 await admin.change("publish", { id: topic.id });
 
-const samples = [classes[0].students[0], classes[2].students[3], classes[4].students[0], classes[6].students[0]];
+const samples = classes.map((group, index) => group.students[index === 2 ? 3 : 0]);
 for (const student of samples) {
   const client = new Client();
   assert.equal((await client.login(student.id, student.id)).role, 2);
@@ -192,5 +198,5 @@ for (const student of samples) {
     await client.change("request", { id: exams[3].id, student: student.id, course: "数学", reason: "请核对第 21 题的步骤分。" });
 }
 console.log("账号已核对：" + samples.map(s => s.id + " " + s.name).join("，"));
-console.log("教师示例：" + [classes[0].teachers[1], classes[2].teachers[2], classes[6].teachers[3]]
+console.log("教师示例：" + [classes[0].teachers[1], classes[2].teachers[2], classes.at(-1).teachers[3]]
   .map(t => t.id + " " + t.course + " " + t.name).join("，"));

@@ -78,6 +78,7 @@ function UserAccounts({ users }: { users: User[] }) {
 
 function App() {
   const [user, setUser] = useState<User | null>(null),
+    [portableDemo, setPortableDemo] = useState(false),
     [ready, setReady] = useState(false),
     [data, setData] = useState<Snapshot>({
       students: [],
@@ -131,6 +132,7 @@ function App() {
       .then((r) => {
         setRev(r.revision);
         setUser((r as any).user);
+        setPortableDemo(r.portableDemo === true);
         setReady(true);
       })
       .catch((e) => {
@@ -358,7 +360,7 @@ function App() {
             <BookIcon />
           </div>
           <h1>学生成绩管理系统</h1>
-          <p>使用管理员账号、教师工号或学生学号登录</p>
+          <p>{portableDemo ? "演示工作区 · 九年级样例数据" : "使用管理员账号、教师工号或学生学号登录"}</p>
           <label>
             账号
             <input
@@ -383,7 +385,9 @@ function App() {
             </p>
           )}
           <button disabled={busy}>登录</button>
-          <small>学生初始密码与学号相同；管理员首次登录须修改默认密码。</small>
+          <small>{portableDemo
+            ? "管理员 admin / admin · 教师 T2702 / Demo1234 · 学生 26090101 / 26090101"
+            : "学生初始密码与学号相同；管理员首次登录须修改默认密码。"}</small>
         </form>
       </div>
     );
@@ -521,7 +525,7 @@ function App() {
           <br />
           管理系统
         </div>
-        <p>{names[user.role]}工作台</p>
+        <p>{portableDemo && "演示 · "}{names[user.role]}工作台</p>
         <nav>
           {nav.map((n) => (
             <button
