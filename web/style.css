@@ -791,13 +791,22 @@ table tbody tr:last-child > td { border-bottom: 0; }
 .drawer h2 { font-size: 20px; margin-bottom: 22px; }
 form label { margin-bottom: 14px; gap: 6px; }
 .assessment-fields { gap: 12px; }
-.login { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); padding: 0; min-height: 100dvh; }
-.login-context { align-self: stretch; width: 100%; display: flex; flex-direction: column; justify-content: center; padding: clamp(25px, 7vw, 110px); color: #f5f6fc; background: var(--nav-bg); }
-.login-context h2 { font-size: clamp(32px, 5vw, 64px); line-height: 1.2; margin: 20px 0 0; }
+.login { grid-template-columns: minmax(0, 7fr) minmax(340px, 3fr); padding: 0; min-height: 100dvh; }
+.login-context {
+  align-self: stretch; width: 100%; display: flex; flex-direction: column; justify-content: center;
+  padding: clamp(32px, 6.5vw, 112px); color: #f5f6fc;
+  background:
+    radial-gradient(90% 80% at 12% 8%, #12506a4d 0%, transparent 58%),
+    radial-gradient(70% 60% at 0% 100%, #2563eb2e 0%, transparent 62%),
+    var(--nav-bg);
+}
+.login-context > * { max-width: 44rem; }
+.login-context h2 { font-size: clamp(34px, 4.6vw, 64px); line-height: 1.16; margin: 20px 0 0; }
 .login-context p, .login-context ul { color: #c9d3e5; padding: 0; }
+.login-context p { font-size: 16px; }
 .login-context ul { list-style: none; }
-.login-context li { padding: 9px 0; border-top: 1px solid #ffffff24; }
-.login form { width: min(420px, calc(100% - 36px)); padding: 30px; border-radius: var(--radius); }
+.login-context li { padding: 10px 0; font-size: 14px; border-top: 1px solid #ffffff24; }
+.login form { width: min(384px, calc(100% - 40px)); padding: 28px; border-radius: var(--radius); box-shadow: 0 16px 40px #16313f12; }
 .login form .mark { display: none; }
 @media (min-width: 761px) and (max-width: 1200px) {
   .student-grid th:nth-child(4), .student-grid td:nth-child(4) { white-space: normal; }
