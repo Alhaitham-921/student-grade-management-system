@@ -1,6 +1,6 @@
 import { useEffect, useState } from "react";
 import type { Student, ExamRound } from "./types";
-import type { GradingExam } from "./assessment-types";
+import type { GradeComponents, GradeDetails, GradeRule, GradingExam } from "./assessment-types";
 
 interface Correction {
   time: string; actor: string; before: number | string | null; after: number | string | null; reason?: string;
@@ -8,7 +8,44 @@ interface Correction {
 interface ExamRecord { corrections?: Correction[]; roundId?: number; record: number; time: string; exam?: string; score: number }
 export type GradeInput =
   | { id: string; score: number; mode: string; roundId?: number; exam?: string; record?: number; reason?: string }
-  | { id: string; score: number; assessmentId: string; classId: number; reason?: string };
+  | { id: string; score: number | GradeComponents; assessmentId: string; classId: number; reason?: string };
+
+export function RuleForm({ rule, busy, save }: {
+  rule: GradeRule; busy: boolean; save: (values: Record<string, unknown>) => Promise<unknown>;
+}) {
+  const [weighted, setWeighted] = useState(!!rule.weights);
+  return <details><summary>评分规则 · 满分 {rule.maximum} 分{rule.weights && ` · 平时 ${rule.weights.usual}% / 期末 ${rule.weights.final}%`}</summary>
+    <form className="filters" onSubmit={event => {
+      event.preventDefault();
+      const fields = new FormData(event.currentTarget);
+      const values = Object.fromEntries([...fields].map(([key, value]) => [key, Number(value)]));
+      void save({ ...values, weighted });
+    }}>
+      <label>录入方式<select value={weighted ? "weighted" : "single"} onChange={e => setWeighted(e.target.value === "weighted")}>
+        <option value="single">单项成绩</option><option value="weighted">平时 + 期末</option>
+      </select></label>
+      <label>科目满分<input name="maximum" type="number" required min="0.01" max="10000" step="any" defaultValue={rule.maximum} /></label>
+      {weighted && <>
+        <label>平时满分<input name="usualMax" type="number" required min="0.01" max="10000" step="any" defaultValue={rule.usualMax ?? 100} /></label>
+        <label>期末满分<input name="finalMax" type="number" required min="0.01" max="10000" step="any" defaultValue={rule.finalMax ?? 100} /></label>
+        <label>平时占比（%）<input name="usualWeight" type="number" required min="0" max="100" step="any" defaultValue={rule.weights?.usual ?? 40} /></label>
+        <label>期末占比（%）<input name="finalWeight" type="number" required min="0" max="100" step="any" defaultValue={rule.weights?.final ?? 60} /></label>
+      </>}
+      <button disabled={busy}>保存评分规则</button>
+    </form>
+  </details>;
+}
+
+export function ComponentInputs({ rule, components }: Pick<GradeDetails, "rule" | "components">) {
+  return <div className="assessment-inline">
+    <label>平时成绩（0–{rule.usualMax}）<input name="usual" type="number" required min="0" max={rule.usualMax} step="any" defaultValue={components?.usual} /></label>
+    <label>期末成绩（0–{rule.finalMax}）<input name="final" type="number" required min="0" max={rule.finalMax} step="any" defaultValue={components?.final} /></label>
+  </div>;
+}
+
+export function readAssessmentScore(fields: FormData, rule: GradeRule) {
+  return rule.weights ? { usual: Number(fields.get("usual")), final: Number(fields.get("final")) } : Number(fields.get("score"));
+}
 
 export interface GradeTarget {
   id: string;
@@ -92,10 +129,11 @@ export function GradeEntry({ target, targets, student, choices, onSelect, course
     event.preventDefault();
     if (busy) return;
     const button = (event.nativeEvent as SubmitEvent).submitter as HTMLButtonElement;
-    const reason = String(new FormData(event.currentTarget).get("reason") ?? "").trim();
+    const fields = new FormData(event.currentTarget);
+    const reason = String(fields.get("reason") ?? "").trim();
     if (correcting && !reason) { setError("请填写更正原因"); return; }
     const input = assessment && row
-      ? { id: student.id, score: Number(score), assessmentId: assessment.id, classId: row.classId,
+      ? { id: student.id, score: readAssessmentScore(fields, assessment.rule), assessmentId: assessment.id, classId: row.classId,
           reason }
       : { id: student.id, score: Number(score), mode,
           ...(mode === "new" ? (round ? { roundId: round.id } : { exam: exam.trim() }) : { record, reason }) };
@@ -137,8 +175,9 @@ export function GradeEntry({ target, targets, student, choices, onSelect, course
       ))}</ul> : <p>{corrections ? "暂无修改记录" : "正在读取修改记录…"}</p>}
     </section>}
     {correcting && <label>更正原因<input name="reason" required maxLength={100} /></label>}
-    <label>成绩（0–100）<input required type="number" min="0" max="100" step="any"
-      value={score} onChange={event => setScore(event.target.value)} /></label>
+    {assessment?.rule.weights ? <ComponentInputs rule={assessment.rule} components={row?.components} /> :
+      <label>成绩（0–{assessment?.rule.maximum ?? 100}）<input name="score" required type="number" min="0" max={assessment?.rule.maximum ?? 100} step="any"
+        value={score} onChange={event => setScore(event.target.value)} /></label>}
     {error && <p role="alert">{error}</p>}
     <fieldset className="grade-buttons" disabled={busy || (assessment ? !row || row.locked :
       mode === "correct" ? record === undefined : !round && !exam.trim())}>

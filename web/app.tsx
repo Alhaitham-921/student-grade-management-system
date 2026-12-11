@@ -2,7 +2,7 @@ import { Dashboard, Metrics, ScoreDistribution, scoreSummary } from "./dashboard
 import { Navigation } from "./navigation";
 import { AssessmentWorkspace } from "./assessment-workspace";
 import { ExamRadar } from "./exam-radar";
-import { GradeEntry, gradeTargetCategory, gradeTargetLabel, type GradeInput, type GradeTarget } from "./grade-entry";
+import { GradeEntry, RuleForm, gradeTargetCategory, gradeTargetLabel, type GradeInput, type GradeTarget } from "./grade-entry";
 import { BookIcon, Status, MyScores } from "./components";
 import { ClassRanking } from "./class-ranking";
 import { GradeTrend } from "./grade-trend";
@@ -233,7 +233,7 @@ function App() {
     return () => { stale = true; };
   }, [examQuery, reportKey]);
   const scopedRows = scopedReport?.data?.rows ?? [];
-  const scopedValues = new Map(scopedRows.map(row => [row.id, row.value]));
+  const scopedValues = new Map(scopedRows.map(row => [row.id, row]));
   const waitingForExam = adminQuery && !!course && queryTargets.length > 0 && !queryTarget && queryExamId !== "0";
   const showScopedGrades = !waitingForExam && (!queryTarget || !!scopedReport?.data);
   const scheduledTargets: GradeTarget[] = [
@@ -278,7 +278,9 @@ function App() {
     ? scopedRows.map(row => ({ id: row.id, name: row.name, classId: row.classId, grades: [], teachers: [] }))
     : data.students;
   const matched = roster.filter(s => matchesFilter(s, gradingExam));
-  const gradeValue = (s: Student) => queryTarget ? scopedValues.get(s.id) ?? null :
+  const gradeDetails = (s: Student) => queryTarget ? scopedValues.get(s.id) : gradingExam?.rows[s.id];
+  const maximum = gradingExam?.rule.maximum ?? scopedRows[0]?.rule?.maximum ?? 100;
+  const gradeValue = (s: Student) => queryTarget ? scopedValues.get(s.id)?.value ?? null :
     gradingExam ? gradingExam.rows[s.id]?.value ?? null :
     round ? s.roundScores?.[round.id] ?? null : s.grades.find(g => g.course === selectedCourse)?.score ?? null;
   const score = (s: Student) => {
@@ -351,6 +353,16 @@ function App() {
       setError(String(e));
       await refresh();
     } finally { setBusy(false); }
+  }
+  async function saveGradeRule(values: Record<string, unknown>) {
+    if (!gradingExam) return;
+    setBusy(true);
+    setError("");
+    try {
+      await api("assessments/change", { ...values, kind: "rule", id: gradingExam.id, revision: rev });
+      setNote("评分规则已保存");
+      await refresh();
+    } catch (e) { setError(String(e)); } finally { setBusy(false); }
   }
   async function previewCsv(text: string, classId: number, overwrite: boolean) {
     setBusy(true);
@@ -877,6 +889,8 @@ function App() {
               {isGradePage && (gradeView === "distribution" || gradeView === "averages") &&
                 <AssessmentWorkspace data={data} user={user} revision={rev} api={api} refresh={refresh} chart={gradeView} />}
               {(studentTable || stats) && filter}
+              {page === "成绩管理" && showGradeDetails && gradingExam?.canSetRule &&
+                <RuleForm key={gradingExam.id + JSON.stringify(gradingExam.rule)} rule={gradingExam.rule} busy={busy} save={saveGradeRule} />}
               {(studentTable || stats) && adminQuery && queryTarget && !scopedReport &&
                 <p role="status">正在读取考试成绩…</p>}
               {(studentTable || stats) && adminQuery && scopedReport?.error &&
@@ -947,12 +961,16 @@ function App() {
                               ) : selectedCourse ? (
                                 <span
                                   className={
-                                    score(s) !== null && score(s)! < 60
+                                    score(s) !== null && score(s)! < maximum * 0.6
                                       ? "score-value fail"
                                       : "score-value"
                                   }
                                 >
                                   {gradeValue(s) ?? "未录入"}
+                                  {score(s) !== null && maximum !== 100 && ` / ${maximum}`}
+                                  {gradeDetails(s)?.components && <small className="grade-entry-course">
+                                    平时 {gradeDetails(s)?.components?.usual} · 期末 {gradeDetails(s)?.components?.final}
+                                  </small>}
                                 </span>
                               ) : s.grades.length ? (
                                 s.grades
@@ -965,7 +983,7 @@ function App() {
                             {(user.role === 1 || (showGradeDetails && selectedCourse)) && (
                               <td>
                                 {typeof gradeValue(s) === "string"
-                                  ? <span className="status missing">{gradeValue(s)}</span> : <Status value={score(s)} />}
+                                  ? <span className="status missing">{gradeValue(s)}</span> : <Status value={score(s)} maximum={maximum} />}
                               </td>
                             )}
                             {user.role !== 2 && (
@@ -1069,7 +1087,7 @@ function App() {
                                 "及格率",
                                 values.length
                                   ? (
-                                      (values.filter((v) => v >= 60).length /
+                                      (values.filter((v) => v >= maximum * 0.6).length /
                                         values.length) *
                                       100
                                     ).toFixed(2) + "%"

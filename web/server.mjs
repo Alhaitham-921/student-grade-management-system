@@ -632,7 +632,7 @@ app.get("/api/grade-trend", async (req, res, next) => {
       points = assessmentProfiles(state, students[0], user).reverse().flatMap(exam => {
         const score = exam.scores[course];
         return typeof score === "number"
-          ? [{ time: exam.date, exam: exam.type, category: exam.category, score, count: 1 }]
+          ? [{ time: exam.date, exam: exam.type, category: exam.category, score, count: 1, maximum: exam.maximums[course] }]
           : [];
       });
     }

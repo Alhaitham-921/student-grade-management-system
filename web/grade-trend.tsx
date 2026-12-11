@@ -4,6 +4,7 @@ import type { Result, Snapshot, User } from "./types";
 interface Point {
   time: string;
   score: number;
+  maximum?: number;
   count: number;
   exam: string;
   category: string;
@@ -72,6 +73,7 @@ export function GradeTrend({ data, user, revision }: { data: Snapshot; user: Use
   const showChart = !!point;
   const x = (index: number) => points.length === 1 ? 322 : 44 + 556 * index / (points.length - 1);
   const y = (score: number) => 214 - score * 1.96;
+  const pointY = (item: Point) => y(item.score / (item.maximum ?? 100) * 100);
   return (
     <section className="panel grade-trend">
       <div className="filters">
@@ -115,9 +117,9 @@ export function GradeTrend({ data, user, revision }: { data: Snapshot; user: Use
                 <text x="36" y={y(tick)} textAnchor="end" dominantBaseline="middle">{tick}</text>
               </g>
             ))}
-            {points.length > 1 && <polyline pathLength="1" points={points.map((item, index) => `${x(index)},${y(item.score)}`).join(" ")} />}
+            {points.length > 1 && <polyline pathLength="1" points={points.map((item, index) => `${x(index)},${pointY(item)}`).join(" ")} />}
             {points.map((item, index) => (
-              <circle key={index} cx={x(index)} cy={y(item.score)} r={item === point ? 6 : 3}
+              <circle key={index} cx={x(index)} cy={pointY(item)} r={item === point ? 6 : 3}
                 onPointerEnter={() => setActive(index)}>
                 <title>{item.exam && item.exam + " · "}{item.time} · {formatScore(item.score)} 分</title>
               </circle>
@@ -130,9 +132,10 @@ export function GradeTrend({ data, user, revision }: { data: Snapshot; user: Use
               {points.map((item, index) => <option key={index} value={index}>{index + 1}. {item.exam && `${item.exam} · `}{item.time}</option>)}
             </select>
           </label>
-          <p aria-live="polite"><strong>{formatScore(point.score)} 分</strong>
+          <p aria-live="polite"><strong>{formatScore(point.score)} / {point.maximum ?? 100} 分</strong>
             {classScope && ` · ${point.count} 人参评`}
           </p>
+          {points.some(item => item.maximum && item.maximum !== 100) && <small>曲线按各场满分折算为百分制。</small>}
           {points.length === 1 && <p>当前仅有一场考试有分数。</p>}
         </>
       )}

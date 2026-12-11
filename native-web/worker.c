@@ -44,6 +44,8 @@ static const char *saveExamEvents(cJSON *params)
         event = "assessment-category";
     else if (!strcmp(kind, "grades") && currentUser.type == TEACHER)
         event = "assessment-grades";
+    else if (!strcmp(kind, "rule") && currentUser.type == TEACHER)
+        event = "assessment-rule";
     else if (!strcmp(kind, "submit") && currentUser.type == TEACHER)
         event = "assessment-submit";
     else if ((!strcmp(kind, "publish") || !strcmp(kind, "return")) && currentUser.type == ADMIN)

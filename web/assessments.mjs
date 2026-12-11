@@ -1,6 +1,6 @@
 import { randomUUID } from "node:crypto";
 
-const defaults = ["周测", "月考", "期中考", "期末考", "专题小测"];
+const defaults = ["周测", "月考", "期中考", "期末考", "专题小测", "平时成绩", "期末成绩"];
 const special = ["缺考", "缓考"];
 const key = (...parts) => JSON.stringify(parts);
 const clean = (value, limit) => typeof value === "string" && /^[^\x00-\x1f\x7f]+$/.test(value.trim())
@@ -27,7 +27,7 @@ export function readAssessments(log) {
     }
     if (event === "assessment-create" && item.title) {
       exams.set(item.id, { ...item, owner: actor, members: new Map(), grades: new Map(),
-        submitted: new Set(), reviews: new Map(), corrections: new Map(), published: false });
+        submitted: new Set(), reviews: new Map(), corrections: new Map(), rules: new Map(), published: false });
       continue;
     }
     const exam = exams.get(item.id);
@@ -37,13 +37,14 @@ export function readAssessments(log) {
       for (const [id, name, classId, teachers] of item.members)
         exam.members.set(id, { id, name, classId, teachers });
     }
+    if (event === "assessment-rule") exam.rules.set(item.course, item.rule);
     if (event === "assessment-grades") {
       for (const [id, value] of item.rows) {
         const gradeKey = key(id, item.course);
         const before = exam.grades.get(gradeKey) ?? null;
-        if (before !== null && before !== value) {
+        if (before !== null && JSON.stringify(before) !== JSON.stringify(value)) {
           const history = exam.corrections.get(gradeKey) ?? [];
-          history.push({ time, actor, before, after: value, reason: item.reason });
+          history.push({ time, actor, before: describeGrade(before), after: describeGrade(value), reason: item.reason });
           exam.corrections.set(gradeKey, history);
         }
         exam.grades.set(gradeKey, value);
@@ -58,9 +59,9 @@ export function readAssessments(log) {
       if (item.after !== undefined) {
         const gradeKey = key(item.student, item.course);
         const before = exam.grades.get(gradeKey) ?? null;
-        if (before !== item.after) {
+        if (JSON.stringify(before) !== JSON.stringify(item.after)) {
           const history = exam.corrections.get(gradeKey) ?? [];
-          history.push({ time, actor, before, after: item.after, reason: item.response });
+          history.push({ time, actor, before: describeGrade(before), after: describeGrade(item.after), reason: item.response });
           exam.corrections.set(gradeKey, history);
         }
         exam.grades.set(gradeKey, item.after);
@@ -75,8 +76,24 @@ const metadata = e => ({ id: e.id, title: e.title, date: e.date, category: e.cat
   courses: e.courses, classes: e.classes, published: e.published, owner: e.owner });
 const sortExams = list => list.sort((a, b) => b.date.localeCompare(a.date) || b.order - a.order);
 const memberCourses = member => Object.keys(member.teachers);
-const valueAt = (exam, id, course) => exam.grades.get(key(id, course)) ?? null;
-const validValue = value => special.includes(value) || (Number.isFinite(value) && value >= 0 && value <= 100);
+const ruleAt = (exam, course) => exam.rules.get(course) ?? { maximum: 100 };
+const storedGrade = (exam, id, course) => exam.grades.get(key(id, course)) ?? null;
+const componentsOf = grade => grade && typeof grade === "object" ? grade : undefined;
+const describeGrade = grade => componentsOf(grade) ? `平时 ${grade.usual} / 期末 ${grade.final}` : grade;
+const inRange = (value, max) => Number.isFinite(value) && value >= 0 && value <= max;
+const validValue = (value, rule) => special.includes(value) || (rule.weights
+  ? !!componentsOf(value) && inRange(value.usual, rule.usualMax) && inRange(value.final, rule.finalMax)
+  : inRange(value, rule.maximum));
+const valueAt = (exam, id, course) => {
+  const grade = storedGrade(exam, id, course);
+  if (!componentsOf(grade)) return grade;
+  const rule = ruleAt(exam, course);
+  const fraction = (grade.usual / rule.usualMax * rule.weights.usual + grade.final / rule.finalMax * rule.weights.final) / 100;
+  return Math.min(rule.maximum, Number((fraction * rule.maximum).toFixed(2)));
+};
+const gradeDetails = (exam, id, course) => ({
+  value: valueAt(exam, id, course), components: componentsOf(storedGrade(exam, id, course)), rule: ruleAt(exam, course),
+});
 const cohort = (exam, classId, course) => [...exam.members.values()].filter(m =>
   !m.archived && m.classId === classId && Object.hasOwn(m.teachers, course));
 
@@ -101,6 +118,8 @@ function progress(exam) {
       submitted: exam.submitted.has(key(c.id, course)) };
   }).filter(row => row.total));
 }
+const ruleLocked = (exam, course) => exam.published
+  || exam.classes.some(c => exam.submitted.has(key(c.id, course)));
 
 function assessmentAverage(exam, classId, course, user, visible) {
   const scores = cohort(exam, classId, course)
@@ -110,6 +129,7 @@ function assessmentAverage(exam, classId, course, user, visible) {
   if (scores.length) return {
     count: scores.length,
     average: scores.reduce((sum, value) => sum + value, 0) / scores.length,
+    maximum: ruleAt(exam, course).maximum,
   };
 }
 
@@ -117,7 +137,7 @@ export function publishedClassTrend(state, classId, course, user, visible, inclu
   return sortExams([...state.exams.values()].filter(exam => exam.published)).reverse().flatMap(exam => {
     const summary = assessmentAverage(exam, classId, course, user, visible);
     return summary ? [{
-      time: exam.date, exam: exam.title, count: summary.count, score: summary.average,
+      time: exam.date, exam: exam.title, count: summary.count, score: summary.average, maximum: summary.maximum,
       ...(includeCategory ? { category: exam.category } : {}),
     }] : [];
   });
@@ -146,12 +166,13 @@ export function gradingExams(state, user, visible) {
       .filter(member => !member.archived && visible.has(member.id) && canWriteMember(member, user, visible))
       .map(member => [member.id, {
         classId: member.classId,
-        value: valueAt(exam, member.id, user.course),
+        ...gradeDetails(exam, member.id, user.course),
         locked: !exam.published && exam.submitted.has(key(member.classId, user.course)),
       }]));
     if (!Object.keys(rows).length) return [];
     const { id, title, date, category, classes, published } = exam;
-    return [{ id, title, date, category, classes, published, rows }];
+    return [{ id, title, date, category, classes, published, rule: ruleAt(exam, user.course),
+      canSetRule: !ruleLocked(exam, user.course), rows }];
   });
 }
 
@@ -170,7 +191,7 @@ export function scopedAssessmentGrades(state, user, snapshot, id, course) {
   if (!exam || !exam.courses.includes(course)) return;
   const members = [...exam.members.values()].filter(member => memberCourses(member).includes(course));
   const rows = members.map(member => ({
-    id: member.id, name: member.name, classId: member.classId, value: valueAt(exam, member.id, course),
+    id: member.id, name: member.name, classId: member.classId, ...gradeDetails(exam, member.id, course),
   }));
   if (user.role === 2) {
     const own = exam.members.get(user.username);
@@ -197,6 +218,11 @@ export function assessmentProfiles(state, student, user) {
       ? null : valueAt(e, student.id, course)]));
     return [{ id: e.id, date: e.date, type: e.title, category: e.category, term: e.term,
       scores: Object.fromEntries(Object.entries(values).map(([c, v]) => [c, typeof v === "number" ? v : null])),
+      maximums: Object.fromEntries(memberCourses(member).map(c => [c, ruleAt(e, c).maximum])),
+      components: Object.fromEntries(memberCourses(member).flatMap(c => {
+        const component = componentsOf(storedGrade(e, student.id, c));
+        return component && typeof values[c] === "number" ? [[c, component]] : [];
+      })),
       statuses: Object.fromEntries(Object.entries(values).filter(([,v]) => typeof v === "string")) }];
   });
 }
@@ -286,11 +312,11 @@ export function mountAssessments(app, { rpc, readCommittedAudit, parseCSV }) {
       const m = exam.members.get(id);
       if (!m || m.classId !== classId || !canWriteMember(m, ctx.user, ctx.visible))
         problem("学生不在本场考试的任教名单中", 403);
-      if (seen.has(id) || !validValue(value)) problem("学号重复或成绩无效");
+      if (seen.has(id) || !validValue(value, ruleAt(exam, course))) problem("学号重复或成绩超出当前评分规则");
       seen.add(id);
       const before = valueAt(exam, id, course);
       if (before !== null && !overwrite) problem("已有成绩，请确认更正");
-      return [id, value, before];
+      return [id, componentsOf(value) ? { usual: value.usual, final: value.final } : value];
     });
     if (!exam.published && exam.submitted.has(key(classId, course))) problem("该班科目已提交，请联系管理员退回", 409);
     if (exam.published && !reason) problem("更正已发布成绩须填写原因");
@@ -315,7 +341,7 @@ export function mountAssessments(app, { rpc, readCommittedAudit, parseCSV }) {
     const ctx = await context(req), exam = examFor(ctx, req.query.id);
     const members = [...exam.members.values()].filter(m => canSeeMember(m, ctx.user, ctx.visible));
     const rows = members.flatMap(m => memberCourses(m).map(course => ({
-      student: m.id, name: m.name, classId: m.classId, course, value: valueAt(exam, m.id, course),
+      student: m.id, name: m.name, classId: m.classId, course, ...gradeDetails(exam, m.id, course),
       writable: canWriteMember(m, ctx.user, ctx.visible) && course === ctx.user.course,
       review: ctx.user.role === 0 || ctx.user.role === 2 || (course === ctx.user.course && canWriteMember(m, ctx.user, ctx.visible))
         ? exam.reviews.get(key(m.id, course)) : undefined,
@@ -329,7 +355,8 @@ export function mountAssessments(app, { rpc, readCommittedAudit, parseCSV }) {
         const summary = assessmentAverage(e, c.id, course, ctx.user, ctx.visible);
         return summary ? [{ id: e.id, title: e.title, date: e.date, classId: c.id, course, ...summary }] : [];
       })));
-    res.json({ revision: ctx.snapshot.revision, data: { rows, groups, summaries } });
+    const canSetRule = ctx.user.role === 1 && rows.some(row => row.writable) && !ruleLocked(exam, ctx.user.course);
+    res.json({ revision: ctx.snapshot.revision, data: { rows, groups, summaries, canSetRule } });
   }));
   app.post("/api/assessments/change", endpoint(async (req, res) => {
     const ctx = await context(req);
@@ -343,6 +370,25 @@ export function mountAssessments(app, { rpc, readCommittedAudit, parseCSV }) {
     }
     if (kind === "create") return save(ctx, res, revision, kind, create(ctx, req.body));
     const exam = examFor(ctx, id);
+    if (kind === "rule") {
+      if (user.role !== 1 || !exam.courses.includes(user.course) ||
+          ![...exam.members.values()].some(m => !m.archived && visible.has(m.id) && canWriteMember(m, user, visible)))
+        problem("无权设置该科目的评分规则", 403);
+      if (ruleLocked(exam, user.course))
+        problem("本科目已有提交或发布记录，无法调整评分规则", 409);
+      const { maximum, weighted, usualMax, finalMax, usualWeight, finalWeight } = req.body;
+      const validMaximum = value => inRange(value, 10000) && value >= 0.01;
+      if (!validMaximum(maximum) || typeof weighted !== "boolean") problem("请填写有效的科目满分");
+      if (weighted && (!validMaximum(usualMax) || !validMaximum(finalMax) || !inRange(usualWeight, 100)
+          || !inRange(finalWeight, 100) || Math.abs(usualWeight + finalWeight - 100) > 1e-9))
+        problem("请填写有效的分项满分，两项占比合计须为 100%");
+      const rule = weighted ? { maximum, usualMax, finalMax, weights: { usual: usualWeight, final: finalWeight } } : { maximum };
+      for (const m of exam.members.values()) {
+        const grade = storedGrade(exam, m.id, user.course);
+        if (grade !== null && !validValue(grade, rule)) problem("现有成绩与新规则不兼容，请核对录入方式和满分", 409);
+      }
+      return save(ctx, res, revision, kind, [{ id, course: user.course, rule }]);
+    }
     const member = exam.members.get(student);
     const reason = clean(req.body.reason, 300);
     if (kind === "grades") return save(ctx, res, revision, kind, writeRows(ctx, exam, classId, [{ id: student, value: req.body.value }], reason, true));
@@ -368,8 +414,9 @@ export function mountAssessments(app, { rpc, readCommittedAudit, parseCSV }) {
       if (kind === "request" && user.role === 2 && user.username === student && !review)
         return save(ctx, res, revision, kind, [{ id, student, course, reason }]);
       if (kind === "resolve" && course === user.course && canWriteMember(member, user, visible) && review && !review.response) {
-        const after = req.body.value;
-        if (after !== undefined && !validValue(after)) problem("更正成绩无效");
+        const value = req.body.value;
+        if (value !== undefined && !validValue(value, ruleAt(exam, course))) problem("更正成绩无效");
+        const after = componentsOf(value) ? { usual: value.usual, final: value.final } : value;
         return save(ctx, res, revision, kind, [{ id, student, course, response: reason, before, after }]);
       }
       problem("无权处理该复核或复核已存在", 403);
@@ -384,29 +431,35 @@ export function mountAssessments(app, { rpc, readCommittedAudit, parseCSV }) {
   app.get("/api/assessments/export", endpoint(async (req, res) => {
     const ctx = await context(req), { user, visible } = ctx;
     if (req.query.term && user.role === 2) {
-      const rows = [["学期","考试日期","考试名称","考试分类","考试时班级","科目","成绩"]];
+      const rows = [["学期","考试日期","考试名称","考试分类","考试时班级","科目","成绩","满分","平时成绩","期末成绩"]];
       for (const exam of sortExams([...ctx.state.exams.values()])) {
         const member = exam.members.get(user.username);
         if (!exam.published || exam.term !== req.query.term || !member || !canSeeMember(member, user, visible)) continue;
-        for (const course of memberCourses(member))
+        for (const course of memberCourses(member)) {
+          const { value, components, rule } = gradeDetails(exam, member.id, course);
           rows.push([exam.term, exam.date, exam.title, exam.category, exam.classes.find(c => c.id === member.classId)?.name,
-            course, valueAt(exam, member.id, course) ?? "未录入"]);
+            course, value ?? "未录入", rule.maximum, components?.usual, components?.final]);
+        }
       }
       return csv(res, "term-transcript.csv", rows);
     }
     const exam = examFor(ctx, req.query.id), classId = Number(req.query.classId);
     const template = req.query.template === "1";
     if (template && user.role !== 1) problem("只有教师可以下载录入模板", 403);
-    const rows = template ? [["学号","姓名","科目","成绩"]]
-      : [["学号","姓名","科目","成绩","考试名称","考试日期","学期","考试时班级"]];
+    const weighted = ruleAt(exam, user.course).weights;
+    const rows = template ? [weighted ? ["学号","姓名","科目","平时成绩","期末成绩"] : ["学号","姓名","科目","成绩"]]
+      : [["学号","姓名","科目","成绩","考试名称","考试日期","学期","考试时班级","满分","平时成绩","期末成绩"]];
     for (const m of exam.members.values()) {
       if ((Number.isFinite(classId) && m.classId !== classId) || !canSeeMember(m, user, visible)) continue;
       for (const course of memberCourses(m)) {
         if (req.query.course !== undefined && course !== req.query.course) continue;
         if (user.role === 1 && (course !== user.course || (!exam.published && !canWriteMember(m, user, visible)))) continue;
         if (template && !canWriteMember(m, user, visible)) continue;
-        const row = [m.id, m.name, course, template ? "" : valueAt(exam, m.id, course) ?? "未录入"];
-        rows.push(template ? row : [...row, exam.title, exam.date, exam.term, exam.classes.find(c => c.id === m.classId)?.name]);
+        const { value, components, rule } = gradeDetails(exam, m.id, course);
+        const row = [m.id, m.name, course];
+        rows.push(template ? [...row, "", ...(weighted ? [""] : [])]
+          : [...row, value ?? "未录入", exam.title, exam.date, exam.term, exam.classes.find(c => c.id === m.classId)?.name,
+            rule.maximum, components?.usual, components?.final]);
       }
     }
     return csv(res, template ? "assessment-template.csv" : "assessment-results.csv", rows);
@@ -419,23 +472,27 @@ export function mountAssessments(app, { rpc, readCommittedAudit, parseCSV }) {
     if (typeof text !== "string") problem("请选择 CSV 文件");
     let parsed;
     try { parsed = parseCSV(text); } catch (e) { problem(e.message); }
-    if (parsed[0]?.fields[0] === "学号" && parsed[0].fields[3] === "成绩") parsed.shift();
+    const rule = ruleAt(exam, user.course);
+    const columns = rule.weights ? ["平时成绩", "期末成绩"] : ["成绩"];
+    if (parsed[0]?.fields[0] === "学号" && parsed[0].fields[3] === columns[0]) parsed.shift();
     if (!parsed.length || parsed.length > 250) problem("请选择含 1 至 250 条记录的 CSV");
     const seen = new Set();
-    const rows = parsed.map(({ fields: [id, name, course, raw, ...extra], line }) => {
+    const number = value => /^\d+(?:\.\d+)?$/.test(value) ? Number(value) : null;
+    const rows = parsed.map(({ fields: [id, name, course, ...grades], line }) => {
       const member = exam.members.get(id);
-      const value = raw?.trim();
-      const score = special.includes(value) ? value : value && /^\d+(?:\.\d+)?$/.test(value) ? Number(value) : null;
+      const [first, second] = grades.map(value => value.trim());
+      const score = special.includes(first) && !second ? first : rule.weights
+        ? { usual: number(first), final: number(second) } : number(first);
       const original = valueAt(exam, id, user.course);
-      const error = raw === undefined || extra.length ? "需要学号、姓名、科目、成绩四列"
+      const error = grades.length !== columns.length ? "需要学号、姓名、科目、" + columns.join("、")
         : !member || member.classId !== classId || !canWriteMember(member, user, visible) ? "学号不在本班任教名单"
         : name && name !== member.name ? "姓名不匹配"
         : course !== user.course ? "科目与任教科目不符"
         : seen.has(id) ? "学号重复"
-        : !validValue(score) ? "请输入 0–100、缺考或缓考"
+        : !validValue(score, rule) ? "成绩须符合评分规则。缺考或缓考填在首个成绩列"
         : original !== null && overwrite !== true ? "已有记录，请确认更正" : "";
       seen.add(id);
-      return { id, name, score, line, raw, original, error };
+      return { id, name, score, line, raw: grades.join(" / "), original, error };
     });
     const token = randomUUID();
     req.session.assessmentPreview = { token, id: exam.id, classId, overwrite: overwrite === true,

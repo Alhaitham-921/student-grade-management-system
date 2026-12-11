@@ -18,14 +18,15 @@ export function BookIcon() {
     </svg>
   );
 }
-export function Status({ value }: { value: number | null }) {
+export function Status({ value, maximum = 100 }: { value: number | null; maximum?: number }) {
+  const percent = value === null ? null : value / maximum * 100;
   return (
     <span
       className={
-        "status " + (value === null ? "missing" : value < 60 ? "low" : value >= 90 ? "excellent" : "pass")
+        "status " + (percent === null ? "missing" : percent < 60 ? "low" : percent >= 90 ? "excellent" : "pass")
       }
     >
-      {value === null ? "未录入" : value < 60 ? "不及格" : value >= 90 ? "优秀" : "及格"}
+      {percent === null ? "未录入" : percent < 60 ? "不及格" : percent >= 90 ? "优秀" : "及格"}
     </span>
   );
 }
@@ -93,8 +94,8 @@ export function MyScores({
   const exam = selected === "current" || !loaded ? undefined
     : exams.find(item => String(item.id) === selected) ?? exams[0];
   const grades = exam ? Object.entries(exam.scores).map(([course, score]) => ({
-    course, score, status: exam.statuses?.[course],
-  })) : student.grades.map(grade => ({ ...grade, status: undefined }));
+    course, score, status: exam.statuses?.[course], maximum: exam.maximums?.[course], components: exam.components?.[course],
+  })) : student.grades.map(grade => ({ ...grade, status: undefined, maximum: undefined, components: undefined }));
   const scores = grades.flatMap(grade => grade.score === null ? [] : [grade.score]);
   const n = scores.length;
   return (
@@ -141,9 +142,10 @@ export function MyScores({
             {grades.map((g) => (
               <tr key={g.course}>
                 <td>{g.course}</td>
-                <td>{g.score ?? "—"}</td>
+                <td>{g.score ?? "—"}{g.score !== null && g.maximum !== undefined && ` / ${g.maximum}`}
+                  {g.components && <div><small>平时 {g.components.usual} · 期末 {g.components.final}</small></div>}</td>
                 <td>
-                  {g.status ? <span className="status missing">{g.status}</span> : <Status value={g.score} />}
+                  {g.status ? <span className="status missing">{g.status}</span> : <Status value={g.score} maximum={g.maximum} />}
                 </td>
               </tr>
             ))}

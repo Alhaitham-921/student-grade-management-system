@@ -1,7 +1,8 @@
 import { useEffect, useState } from "react";
 import { Status } from "./components";
+import { ComponentInputs, readAssessmentScore, RuleForm } from "./grade-entry";
 import { assessmentValue } from "./assessment-types";
-import type { Assessment, AssessmentDetail, AssessmentIndex, AssessmentRow, AssessmentValue, ImportRow } from "./assessment-types";
+import type { Assessment, AssessmentDetail, AssessmentIndex, AssessmentRow, AssessmentValue, GradeRule, ImportRow } from "./assessment-types";
 import type { Result, Snapshot, User } from "./types";
 
 type Api = <T>(url: string, body?: unknown) => Promise<Result<T>>;
@@ -47,20 +48,21 @@ function Setup({ data, user, categories, busy, change }: {
   </div>;
 }
 
-function GradeFields({ initial, allowUnchanged = false }: { initial: AssessmentValue; allowUnchanged?: boolean }) {
-  const [status, setStatus] = useState(typeof initial === "string" ? initial : allowUnchanged ? "keep" : "score");
+function GradeFields({ row: { value: initial, rule, components }, allowUnchanged = false }: { row: AssessmentRow; allowUnchanged?: boolean }) {
+  const [status, setStatus] = useState(allowUnchanged ? "keep" : typeof initial === "string" ? initial : "score");
   return <div className="assessment-inline">
     <label>成绩状态<select name="status" value={status} onChange={e => setStatus(e.target.value)}>
       {allowUnchanged && <option value="keep">保留原成绩</option>}
       <option value="score">已评分</option><option>缺考</option><option>缓考</option>
     </select></label>
-    {status === "score" && <label>分数<input name="score" type="number" min="0" max="100" step="any" required defaultValue={typeof initial === "number" ? initial : ""} /></label>}
+    {status === "score" && (rule.weights ? <ComponentInputs rule={rule} components={components} />
+      : <label>分数<input name="score" type="number" min="0" max={rule.maximum} step="any" required defaultValue={typeof initial === "number" ? initial : ""} /></label>)}
   </div>;
 }
 
-function valueFrom(form: FormData) {
+function valueFrom(form: FormData, rule: GradeRule) {
   const status = form.get("status");
-  return status === "keep" ? undefined : status === "score" ? Number(form.get("score")) : status;
+  return status === "keep" ? undefined : status === "score" ? readAssessmentScore(form, rule) : status;
 }
 
 function GradeForm({ exam, rows, busy, change }: { exam: Assessment; rows: AssessmentRow[]; busy: boolean; change: Change }) {
@@ -72,12 +74,12 @@ function GradeForm({ exam, rows, busy, change }: { exam: Assessment; rows: Asses
       e.preventDefault();
       const form = e.currentTarget, fields = new FormData(form);
       await change({ kind: "grades", id: exam.id, classId: row.classId, student: row.student,
-        value: valueFrom(fields), reason: fields.get("reason") });
+        value: valueFrom(fields, row.rule), reason: fields.get("reason") });
     }}>
       <label>录入学生<select aria-label="录入学生" value={row.student} onChange={e => setChoice(e.target.value)}>
         {rows.map(r => <option key={r.student} value={r.student}>{r.name} · {r.student}</option>)}
       </select></label>
-      <GradeFields key={row.student + ":" + row.value} initial={row.value} />
+      <GradeFields key={JSON.stringify([row.student, row.value, row.components, row.rule])} row={row} />
       {exam.published && <label>更正原因<input name="reason" required maxLength={100} /></label>}
       <button disabled={busy}>保存成绩</button>
     </form>
@@ -135,9 +137,9 @@ function ReviewForm({ exam, row, user, busy, change }: { exam: Assessment; row: 
         e.preventDefault();
         const fields = new FormData(e.currentTarget);
         await change({ kind: canRequest ? "request" : "resolve", id: exam.id, student: row.student, course: row.course,
-          reason: fields.get("reason"), value: canResolve ? valueFrom(fields) : undefined });
+          reason: fields.get("reason"), value: canResolve ? valueFrom(fields, row.rule) : undefined });
       }}>
-        {canResolve && <GradeFields initial={null} allowUnchanged />}
+        {canResolve && <GradeFields row={row} allowUnchanged />}
         <label>{canRequest ? "复核说明" : "处理说明"}<input name="reason" required maxLength={100} /></label>
         <button disabled={busy}>{canRequest ? "提交复核" : "保存处理结果"}</button>
       </form>
@@ -146,7 +148,7 @@ function ReviewForm({ exam, row, user, busy, change }: { exam: Assessment; row: 
 }
 
 function Distribution({ rows }: { rows: AssessmentRow[] }) {
-  const values = rows.map(r => r.value).filter((v): v is number => typeof v === "number");
+  const values = rows.flatMap(r => typeof r.value === "number" ? [r.value / r.rule.maximum * 100] : []);
   const bands = [[0,59,"0–59"],[60,69,"60–69"],[70,79,"70–79"],[80,89,"80–89"],[90,100,"90–100"]] as const;
   const pass = values.filter(v => v >= 60).length;
   return <div className="assessment-distribution">
@@ -252,14 +254,14 @@ export function AssessmentWorkspace({ data, user, revision, api, refresh, showRa
       {reportData && (chart === "distribution" ? (
         rows.length ? <>
           <Distribution key={id + ":" + classId + ":" + course} rows={rows} />
-          <p>缺考、缓考和未录入不计入参评人数与及格率。</p>
+          <p>按科目满分折算为百分制分段。缺考、缓考和未录入不计入参评人数与及格率。</p>
         </> : <p>当前班级与科目暂无成绩记录。</p>
       ) : (
         averages.length ? <>
           <dl className="radar-values">
             {averages.map(r => <div key={r.id}>
-              <dt>{r.date} · {r.title}</dt><dd>{r.average.toFixed(1)} 分 · {r.count} 人</dd>
-              <span className="score-track"><i style={{ width: r.average + "%" }} /></span>
+              <dt>{r.date} · {r.title}</dt><dd>{r.average.toFixed(1)} / {r.maximum} 分 · {r.count} 人</dd>
+              <span className="score-track"><i style={{ width: (r.average / r.maximum * 100) + "%" }} /></span>
             </div>)}
           </dl>
           <p>按所选学期、科目与考试时班级比较已发布成绩。</p>
@@ -304,6 +306,8 @@ export function AssessmentWorkspace({ data, user, revision, api, refresh, showRa
           {user.role === 1 && classId !== undefined && <a href={endpoint("export", { ...exportParams, template: "1" })}>下载本轮录入模板</a>}
         </div>
         {group && <p>{group.done} / {group.total} 人已登记 · {exam.published ? "已发布" : group.submitted ? "已提交" : "录入中"}</p>}
+        {reportData.canSetRule && writable[0] && <RuleForm key={exam.id + JSON.stringify(writable[0].rule)}
+          rule={writable[0].rule} busy={busy} save={values => change({ ...values, kind: "rule", id })} />}
         {canEdit && classId !== undefined && <>
           <GradeForm key={exam.id + ":" + classId} exam={exam} rows={writable} busy={busy} change={change} />
           <BatchForm key={exam.id + ":" + classId} exam={exam} classId={classId} api={api} saved={saved} />
@@ -315,8 +319,9 @@ export function AssessmentWorkspace({ data, user, revision, api, refresh, showRa
         <h2>{user.role === 2 ? "各科成绩与复核" : "成绩明细"}</h2>
         <div className="table"><table><thead><tr>{user.role !== 2 && <><th>学号</th><th>姓名</th></>}<th>科目</th><th>成绩</th><th className="score-status">状态</th>{user.role !== 2 && <th>名次</th>}<th>复核</th></tr></thead>
           <tbody>{rows.map(r => <tr key={r.student + ":" + r.course}>{user.role !== 2 && <><td>{r.student}</td><td>{r.name}</td></>}
-            <td>{r.course}</td><td className="score-value">{assessmentValue(r.value)}</td>
-            <td>{typeof r.value === "string" ? <span className="status missing">{r.value}</span> : <Status value={r.value} />}</td>
+            <td>{r.course}</td><td className="score-value">{typeof r.value === "number" ? `${r.value} / ${r.rule.maximum} 分` : assessmentValue(r.value)}
+              {r.components && <div><small>平时 {r.components.usual} / {r.rule.usualMax} · 期末 {r.components.final} / {r.rule.finalMax}</small></div>}</td>
+            <td>{typeof r.value === "string" ? <span className="status missing">{r.value}</span> : <Status value={r.value} maximum={r.rule.maximum} />}</td>
             {user.role !== 2 && <td>{sortable(r.value) >= 0 ? ranked.indexOf(sortable(r.value)) + 1 : "—"}</td>}<td>
               {exam.published && <ReviewForm exam={exam} row={r} user={user} busy={busy} change={change} />}
             </td></tr>)}</tbody></table>{!rows.length && <p className="empty">当前范围暂无成绩记录。</p>}</div>
