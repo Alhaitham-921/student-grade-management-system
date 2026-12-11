@@ -829,21 +829,19 @@ function App() {
                         <div key={u.username}>{u.name} · {u.course}（{u.count}/{members.length} 人）</div>
                       )) : "未分配"}</td>
                       <td>
-                        <button
-                          className="link"
-                          onClick={() =>
-                            setDrawer({ op: "class", value: { ...c } })
-                          }
-                        >
-                          编辑班级
-                        </button>
-                        <button className="link" disabled={!members.length}
-                          onClick={() => setDrawer({
-                            op: "class-teachers",
-                            value: { id: c.id, teacher: "", mode: "add" },
-                          })}>
-                          管理授课教师
-                        </button>
+                        <div className="actions class-actions">
+                          <button className="secondary"
+                            onClick={() => setDrawer({ op: "class", value: { ...c } })}>
+                            编辑班级
+                          </button>
+                          <button className="secondary" disabled={!members.length}
+                            onClick={() => setDrawer({
+                              op: "class-teachers",
+                              value: { id: c.id, teacher: "", mode: "add" },
+                            })}>
+                            管理授课教师
+                          </button>
+                        </div>
                       </td>
                     </tr>
                     );
