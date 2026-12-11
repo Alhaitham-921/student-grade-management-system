@@ -882,7 +882,7 @@ form label { margin-bottom: 14px; gap: 6px; }
   .average-axis { display: none; }
   .grade-filters > label { flex: 1 1 135px; }
   .grade-filters .exam-select { flex-basis: 100%; }
-  .grade-tabs { display: none; }
+  .grade-view-bar .grade-tabs { display: none; }
   .grade-view-picker { display: flex; padding: 9px 12px; margin: 0; background: var(--surface); border: 1px solid var(--line); border-radius: 8px; }
   .grade-view-picker select { flex: 1; }
   .assessment-fields { grid-template-columns: minmax(0, 1fr); }
@@ -892,4 +892,36 @@ form label { margin-bottom: 14px; gap: 6px; }
   .login-context br { display: none; }
   .login-context p { margin: 5px 0 0; }
   .login-context ul { display: none; }
+}
+
+/* Role workspaces and task hierarchy */
+.nav-group > span { margin-block-start: 6px; }
+.nav-group > span ~ button { padding-inline-start: 16px; }
+.workspace > header .breadcrumbs { min-width: 0; flex: 1; }
+.header-notifications { position: relative; flex: none; }
+.header-notifications > summary { cursor: pointer; padding: 8px 10px; color: var(--accent); }
+.notification-panel { position: absolute; z-index: 5; top: 100%; right: 0; width: 230px; padding: 14px;
+  border: 1px solid var(--line); border-radius: 8px; background: #fff; box-shadow: 0 8px 24px #16313f20; }
+.notification-panel p { margin-block: 0 6px; }
+.home-section { margin-block: 14px; }
+.home-section h2 { margin-block: 0 12px; }
+.task-list, .audit-list { list-style: none; padding: 0; margin: 0; }
+.task-list li { display: grid; grid-template-columns: 1fr minmax(2ch, 4rem) auto; align-items: center; gap: 10px; padding: 9px 0; }
+.task-list li + li, .audit-list li + li { border-block-start: 1px solid var(--line); }
+.task-list strong { font-size: 1.3rem; font-variant-numeric: tabular-nums; }
+.audit-list li { padding-block: 8px; overflow-wrap: anywhere; }
+.home-charts { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 14px; }
+.analysis-tabs, .grade-actions, .grade-progress { margin-block: 12px; }
+.grade-actions:empty { display: none; }
+.exam-workspace .assessment-setup { display: flex; flex-wrap: wrap; gap: 14px; align-items: start; margin-block: 12px; }
+.exam-workspace .assessment-setup > details { padding: 7px 0; }
+.assessment-setup dialog form { margin-top: 0; }
+.assessment-setup dialog .assessment-fields { grid-template-columns: minmax(0, 1fr); }
+.home-section .assessment-review + details form { min-width: min(18rem, 60vw); }
+@media (max-width: 1000px) {
+  .home-charts { grid-template-columns: minmax(0, 1fr); }
+}
+@media (max-width: 760px) {
+  .header-system, .header-system + span, .breadcrumbs span { display: none; }
+  .task-list button { padding-inline: 9px; }
 }

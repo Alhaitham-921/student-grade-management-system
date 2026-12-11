@@ -48,6 +48,7 @@ function RadarPlot({ entries, comparison }: { entries: [string, number | null][]
 export function StudentAnalysis({ data, user, revision }: {
   data: Snapshot; user: User; revision: number;
 }) {
+  const [view, setView] = useState("history");
   const [student, setStudent] = useState("");
   const [selection, setSelection] = useState("");
   const [compare, setCompare] = useState(false);
@@ -75,6 +76,10 @@ export function StudentAnalysis({ data, user, revision }: {
     r.category === round.category && r.term === round.term && entries.some(([course]) => typeof r.scores[course] === "number")) : undefined;
   const comparison = compare && earlier ? earlier : undefined;
   return <div className="student-analysis">
+    <div className="grade-tabs analysis-tabs" role="group" aria-label="个人成绩分析视图">
+      {[["history", "历史成绩"], ["trend", "个人成绩趋势"], ["radar", "考核雷达图"]].map(([value, label]) =>
+        <button key={value} type="button" aria-pressed={view === value} onClick={() => setView(value)}>{label}</button>)}
+    </div>
     {user.role !== 2 && <div className="filters analysis-student">
       <label>考生<select aria-label="查看学生" value={id ?? ""} onChange={e => { setStudent(e.target.value); setSelection(""); setCompare(false); }}>
         {data.students.map(s => <option key={s.id} value={s.id}>{s.name} · {s.id}</option>)}
@@ -82,8 +87,7 @@ export function StudentAnalysis({ data, user, revision }: {
     </div>}
     {loaded?.error ? <p role="alert">{loaded.error}</p> : !id ? <p>暂无可查看的学生。</p> :
       !loaded ? <p role="status">正在读取考核…</p> : !round ? <p>暂无统一考核或具名考试记录。</p> : <>
-    <div className="analysis-charts">
-      <section className="panel exam-radar">
+    {view === "radar" && <section className="panel exam-radar">
       <h2>考核雷达图</h2>
       <div className="filters">
       {round && <label>考核轮次<select aria-label="查看考核轮次" value={String(round.id)} onChange={e => setSelection(e.target.value)}>
@@ -111,22 +115,22 @@ export function StudentAnalysis({ data, user, revision }: {
         </div>
         <small>{entries.length < 3 ? "分数条按科目满分折算。" : "每圈为满分的 25%，外圈为满分。缺少分数的轴留空。"}</small>
       </div>
-      </section>
-      <GradeTrend key={id} data={data} user={user} revision={revision} profiles={rounds} onExamSelect={setSelection} />
-    </div>
-    <section className="panel analysis-history">
+      </section>}
+    {view === "trend" && <GradeTrend key={id} data={data} user={user} revision={revision} profiles={rounds}
+      onExamSelect={value => { setSelection(value); setView("radar"); }} />}
+    {view === "history" && <section className="panel analysis-history">
       <h2>历史考试成绩</h2>
       <ol>{rounds.map(exam => <li key={exam.id} className={exam.id === round.id ? "selected" : undefined}>
         <time dateTime={exam.date}>{exam.date}</time>
         <div>
-          <button className="link" aria-pressed={exam.id === round.id} onClick={() => setSelection(String(exam.id))}>{exam.type}</button>
+          <button className="link" aria-pressed={exam.id === round.id} onClick={() => { setSelection(String(exam.id)); setView("radar"); }}>{exam.type}</button>
           <ul>{Object.entries(exam.scores).map(([course, score]) => <li key={course}>
             <span>{course}</span><strong>{score === null ? exam.statuses?.[course] ?? (exam.legacy ? "待核对" : "未录入")
               : `${formatScore(score)} / ${exam.maximums?.[course] ?? 100}`}</strong>
           </li>)}</ul>
         </div>
       </li>)}</ol>
-    </section>
+    </section>}
     </>}
   </div>;
 }

@@ -1,15 +1,15 @@
-import { Dashboard, Metrics, ScoreDistribution, scoreSummary } from "./dashboard";
-import { Navigation } from "./navigation";
-import { AssessmentWorkspace } from "./assessment-workspace";
+import { Metrics, ScoreDistribution, scoreSummary } from "./dashboard";
+import { Navigation, homePages, roleNavigation } from "./navigation";
+import { AssessmentWorkspace, BatchForm } from "./assessment-workspace";
 import { StudentAnalysis } from "./exam-radar";
 import { GradeEntry, RuleForm, gradeTargetCategory, gradeTargetLabel, type GradeInput, type GradeTarget } from "./grade-entry";
 import { BookIcon, Status, MyScores } from "./components";
 import { ClassRanking } from "./class-ranking";
-import { GradeTrend } from "./grade-trend";
+import { ClassAnalysis, DashboardHome, ReviewQueue, useExamReports, type Destination } from "./workbench";
 import React, { useState, useEffect, useRef } from "react";
 import { createRoot } from "react-dom/client";
 import type { User, Student, Snapshot, Result } from "./types";
-import type { GradingExam, ScopedGrades } from "./assessment-types";
+import type { AssessmentDetail, GradingExam, ScopedGrades } from "./assessment-types";
 import "./style.css";
 let csrf = "";
 async function api<T>(url: string, body?: unknown): Promise<Result<T>> {
@@ -29,16 +29,19 @@ async function api<T>(url: string, body?: unknown): Promise<Result<T>> {
   return j;
 }
 const pageDescriptions: Record<string, string> = {
-  系统首页: "查看全校成绩概况、科目表现和近期考试。",
+  工作台: "查看近期考试和需要处理的教学任务。",
+  个人首页: "查看本学期成绩、近期考试和复核进度。",
+  学生成绩档案: "按学生查阅历史成绩、分科趋势和考核雷达图。",
+  考试任务: "安排本科目考试，查看各班登记与提交进度。",
+  成绩分析: "查看有权访问的成绩趋势与历史表现。",
+  成绩复核: "按状态查看考试成绩复核申请。",
   学生管理: "按班级查找学生，维护档案及授课教师。",
   教师管理: "查看教师账号、任教科目和授权范围。",
   班级管理: "维护班级名称、状态及授课教师。",
   成绩查询: "按科目、班级和考试查阅成绩与统计。",
   成绩管理: "核对任教科目的成绩进度，录入或更正成绩。",
   我的成绩: "查看个人成绩及班级排名。",
-  考生成绩分析: "按考试时间查看个人成绩、学科趋势和雷达图。",
   考试管理: "安排考试，跟进成绩登记、提交与发布。",
-  考试成绩: "查看已发布的考试成绩及复核进度。",
   授权学生: "查阅已授权学生的档案与成绩。",
   系统管理: "查看账号、操作日志并维护系统数据。",
   账号设置: "管理当前账号的登录密码。",
@@ -47,10 +50,9 @@ const names = ["管理员", "教师", "学生"];
 const gradeViews = {
   details: "成绩明细",
   statistics: "统计分析",
-  trend: "班级成绩趋势",
   ranking: "班级排名",
-  distribution: "考试分数分布",
-  averages: "同类考试均分",
+  published: "已发布考试",
+  analysis: "成绩分析",
 };
 type GradeView = keyof typeof gradeViews;
 const independentGrades: GradeTarget = { id: "0", title: "日常成绩 / 独立考试" };
@@ -131,28 +133,27 @@ function App() {
     if (hasDrawer) dialog.current?.showModal();
   }, [hasDrawer]);
   const gradePage = user?.role === 0 ? "成绩查询" : user?.role === 1 ? "成绩管理" : "我的成绩";
-  const nav =
-    user?.role === 0
-      ? [
-          "系统首页",
-          "学生管理",
-          "教师管理",
-          "班级管理",
-          gradePage,
-          "考生成绩分析",
-          "考试管理",
-          "系统管理",
-          "账号设置",
-        ]
-      : user?.role === 1
-        ? [gradePage, "考生成绩分析", "考试管理", "授权学生", "账号设置"]
-        : [gradePage, "考生成绩分析", "考试成绩", "账号设置"];
+  const [destination, setDestination] = useState<Destination>({});
+  const [analysisScope, setAnalysisScope] = useState("class");
+  const [batchOpen, setBatchOpen] = useState(false);
+  const [notificationsOpen, setNotificationsOpen] = useState(false);
+  const [refreshCount, setRefreshCount] = useState(0);
+  const [gradeProgress, setGradeProgress] = useState<{ key: string; detail: AssessmentDetail; revision: number }>();
+  const [progressError, setProgressError] = useState<{ key: string; message: string }>();
+  const home = !!user && page === homePages[user.role];
+  const reports = useExamReports(api, rev, user?.username ?? "", !!user && !user.mustChangePassword &&
+    (home || page === "成绩复核" || page === "考试管理" || notificationsOpen), refreshCount);
+  const pendingReviews = reports?.reports?.reduce((total, { detail }) =>
+    total + detail.rows.filter(row => row.review && !row.review.response).length, 0);
+  const pendingGroups = reports?.reports?.reduce((total, { exam, detail }) => total + (exam.published ? 0 :
+    detail.groups.filter(group => user?.role === 0 ? group.submitted : !group.submitted).length), 0);
   async function refresh() {
     setLoading(true);
     try {
       const r = await api<Snapshot>("snapshot");
       setData(r.data);
       setRev(r.revision);
+      setRefreshCount(count => count + 1);
     } catch (e) {
       setError(String(e));
     } finally {
@@ -174,13 +175,7 @@ function App() {
   }, []);
   useEffect(() => {
     if (user) {
-      setPage(
-        user.mustChangePassword
-          ? "账号设置"
-          : user.role === 0
-            ? "系统首页"
-            : gradePage,
-      );
+      setPage(user.mustChangePassword ? "账号设置" : homePages[user.role]);
       setGradeView("details");
       if (!user.mustChangePassword) void refresh();
     }
@@ -271,6 +266,28 @@ function App() {
     ? defaultTarget ?? scheduledTargets.find(target => target.id === gradeScope) : undefined;
   const round = activeTarget?.round;
   const gradingExam = activeTarget?.assessment;
+  const progressExam = gradingExam?.id;
+  const progressKey = progressExam + ":" + rev + ":" + refreshCount;
+  useEffect(() => {
+    if (!progressExam) return;
+    let active = true;
+    api<AssessmentDetail>("assessments/detail?" + new URLSearchParams({ id: progressExam }))
+      .then(result => { if (active) setGradeProgress({ key: progressKey, detail: result.data, revision: result.revision }); })
+      .catch(error => { if (active) setProgressError({ key: progressKey, message: String(error) }); });
+    return () => { active = false; };
+  }, [progressExam, progressKey]);
+  const currentProgress = gradeProgress?.key === progressKey ? gradeProgress : undefined;
+  const selectedGroup = currentProgress?.detail.groups.find(group => String(group.classId) === cls && group.course === selectedCourse);
+  const canImportAssessment = !!gradingExam && !!selectedGroup && (gradingExam.published || !selectedGroup.submitted);
+  async function submitClassGrades() {
+    if (!gradingExam || !currentProgress || !selectedGroup) return;
+    setBusy(true); setError("");
+    try {
+      await api("assessments/change", { kind: "submit", id: gradingExam.id, classId: selectedGroup.classId, revision: currentProgress.revision });
+      setNote("本班本科成绩已提交");
+    } catch (error) { setError(String(error)); }
+    finally { await refresh(); setBusy(false); }
+  }
   const classOptions = queryAssessment ? queryAssessment.classes.map(c => ({ ...c, inactive: false }))
     : gradingExam ? gradingExam.classes
     .filter(c => Object.values(gradingExam.rows).some(row => row.classId === c.id))
@@ -374,14 +391,23 @@ function App() {
     } catch (e) { setError(String(e)); }
     finally { setBusy(false); }
   }
-  function changePage(n: string, view: GradeView = "details") {
+  function changePage(n: string, target: Destination = {}) {
+    if (!user || !roleNavigation[user.role].some(group => group.pages.includes(n)) || user.mustChangePassword && n !== "账号设置") return;
     setPage(n);
+    setDestination(target);
+    setBatchOpen(false);
+    setNotificationsOpen(false);
+    setAnalysisScope("class");
+    if (n === "成绩管理" && target.exam) {
+      setGradeScope(target.exam);
+      setGradeCategory("");
+    }
     setSort(undefined);
-    setGradeView(view);
+    setGradeView(target.view ?? "details");
     setMissingOnly(false);
     setIndex(1);
     setQuery("");
-    setCls("");
+    setCls(target.classId === undefined ? "" : String(target.classId));
     setMenu(false);
     setNote("");
   }
@@ -452,7 +478,7 @@ function App() {
     );
   const filter = (
     <div className="filters grade-filters">
-      {user.role !== 2 && page !== "学生管理" && (
+      {user.role !== 2 && page !== "学生管理" && page !== "授权学生" && (
         <label>科目
           {user.role === 1 ? <input aria-label="科目" disabled value={user.course} /> : (
             <select aria-label="科目" value={course} onChange={(e) => {
@@ -570,8 +596,8 @@ function App() {
   const showGradeDetails = isGradePage && gradeView === "details";
   const stats = isGradePage && gradeView === "statistics";
   const viewOptions: GradeView[] = user.role === 2
-    ? ["details", "ranking"]
-    : ["details", "statistics", "trend", "distribution", "averages"];
+    ? ["details", "published", "ranking"]
+    : user.role === 0 ? ["details", "statistics", "analysis"] : ["details", "statistics"];
   const studentTable = [
     "学生管理",
     "授权学生",
@@ -584,7 +610,7 @@ function App() {
           <span className="brand-symbol"><BookIcon /></span>
           <div>学生成绩管理系统<small>{portableDemo ? "演示工作区" : names[user.role] + "工作台"}</small></div>
         </div>
-        <Navigation pages={nav} active={page} locked={user.mustChangePassword} navigate={changePage} />
+        <Navigation role={user.role} active={page} locked={user.mustChangePassword} navigate={changePage} />
         <footer>
           <strong>{user.name}</strong>
           <small>
@@ -604,6 +630,7 @@ function App() {
               setQueryExamId("");
               setCourse("");
               setExamReport(undefined);
+              setNotificationsOpen(false);
               setUser(null);
               setData({ students: [], classes: [], users: [] });
             }}
@@ -623,7 +650,24 @@ function App() {
           >
             <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 6h16M4 12h16M4 18h16" /></svg>
           </button>
-          <div className="breadcrumbs">{names[user.role]}工作台 <span aria-hidden="true">/</span> <strong>{page}</strong></div>
+          <div className="breadcrumbs">
+            <strong className="header-system">学生成绩管理系统</strong>
+            <span aria-hidden="true">/</span>
+            <span>{roleNavigation[user.role].find(group => group.pages.includes(page))?.label ?? names[user.role]}</span>
+            <span aria-hidden="true">/</span><strong>{page}</strong>
+          </div>
+          {!user.mustChangePassword && <details className="header-notifications" open={notificationsOpen}
+            onToggle={event => setNotificationsOpen(event.currentTarget.open)}>
+            <summary>通知</summary>
+            <div className="notification-panel">
+              {reports?.error ? <p role="alert">通知读取失败，请刷新后重试。</p> : !reports?.reports
+                ? <p role="status">正在读取任务…</p> : <>
+                  {user.role !== 2 && <p>{user.role === 0 ? "待审核班级科目" : "未提交班级科目"} {pendingGroups} 项</p>}
+                  <p>{user.role === 2 ? "等待教师复核" : "待处理成绩复核"} {pendingReviews} 项</p>
+                </>}
+              <button className="link" onClick={() => changePage(homePages[user.role])}>查看{user.role === 2 ? "个人首页" : "工作台"}</button>
+            </div>
+          </details>}
           <button className="profile secondary" onClick={() => changePage("账号设置")} aria-label={"账号设置，" + user.name}>
             <span aria-hidden="true">{user.name.slice(0, 1)}</span><strong>{user.name}</strong>
           </button>
@@ -677,61 +721,6 @@ function App() {
                   新增班级
                 </button>
               )}
-              {page === "成绩管理" && showGradeDetails && (
-                <>
-                  <button disabled={!recordableRows.length}
-                    onClick={() => openGrade(recordableRows.find(s => gradeValue(s) === null) ?? recordableRows[0])}>
-                    录入成绩
-                  </button>
-                  {!activeTarget && <label className="fileButton">
-                    导入 CSV
-                    <input
-                      type="file"
-                      disabled={busy}
-                      accept=".csv"
-                      onChange={async (e) => {
-                        const f = e.target.files?.[0];
-                        if (!f) return;
-                        try {
-                          if (!cls) throw Error("请先选择班级");
-                          const text = await f.text();
-                          await previewCsv(text, Number(cls), false);
-                        } catch (e) {
-                          setError(String(e));
-                        }
-                        e.target.value = "";
-                      }}
-                    />
-                  </label>}
-                </>
-              )}
-              {showGradeDetails && user.role !== 2 && showScopedGrades && (
-                <button
-                  className="secondary"
-                  onClick={async () => {
-                    try {
-                      const params = new URLSearchParams(cls ? { classId: cls } : {});
-                      const assessment = queryAssessment ?? gradingExam;
-                      const selectedRound = queryRound ?? round;
-                      if (selectedCourse) params.set("course", selectedCourse);
-                      if (assessment) params.set("id", assessment.id);
-                      if (selectedRound) params.set("roundId", String(selectedRound.id));
-                      const route = assessment ? "/api/assessments/export" : "/api/export";
-                      const r = await fetch(params.size ? route + "?" + params : route);
-                      if (!r.ok) throw Error("导出失败");
-                      const a = document.createElement("a");
-                      a.href = URL.createObjectURL(await r.blob());
-                      a.download = queryTarget || activeTarget ? "考试成绩.csv" : "当前成绩.csv";
-                      a.click();
-                      URL.revokeObjectURL(a.href);
-                    } catch (e) {
-                      setError(String(e));
-                    }
-                  }}
-                >
-                  导出 CSV
-                </button>
-              )}
               <button
                 className="secondary"
                 disabled={busy || loading || user.mustChangePassword}
@@ -751,11 +740,26 @@ function App() {
               {note}
             </div>
           )}
-          {(page === "考试管理" || page === "考试成绩") && <AssessmentWorkspace data={data} user={user} revision={rev}
-            api={api} refresh={refresh} showRadar={() => changePage("考生成绩分析")} />}
-          {page === "考生成绩分析" && <StudentAnalysis data={data} user={user} revision={rev} />}
+          {(page === "考试管理" || page === "考试任务") && <AssessmentWorkspace key={page + JSON.stringify(destination)}
+            data={data} user={user} revision={rev} api={api} refresh={refresh} initial={destination}
+            navigateToGrades={user.role === 1 ? (exam, classId) => changePage("成绩管理", { exam, classId }) : undefined}
+            reviews={page === "考试管理" ? <ReviewQueue result={reports} user={user} api={api} refresh={refresh} /> : undefined} />}
+          {page === "学生成绩档案" && <StudentAnalysis data={data} user={user} revision={rev} />}
+          {page === "成绩分析" && <>
+            {user.role === 1 && <div className="grade-tabs analysis-tabs" role="group" aria-label="分析范围">
+              <button type="button" aria-pressed={analysisScope === "class"} onClick={() => setAnalysisScope("class")}>班级</button>
+              <button type="button" aria-pressed={analysisScope === "student"} onClick={() => setAnalysisScope("student")}>学生</button>
+            </div>}
+            {user.role === 1 && analysisScope === "class" ? <ClassAnalysis data={data} user={user} revision={rev} api={api} refresh={refresh} />
+              : <StudentAnalysis data={data} user={user} revision={rev} />}
+          </>}
+          {page === "成绩复核" && <>
+            {user.role === 2 && <p>在已发布考试的科目明细中提交申请。 <button className="link"
+              onClick={() => changePage("我的成绩", { view: "published" })}>查看已发布考试</button></p>}
+            <ReviewQueue result={reports} user={user} api={api} refresh={refresh} />
+          </>}
           {loading && !data.students.length && <p className="load-state" role="status">正在读取工作区数据…</p>}
-          {page === "系统首页" && <Dashboard data={data} courses={courses} navigate={changePage} />}
+          {home && <DashboardHome data={data} user={user} api={api} revision={rev} result={reports} navigate={changePage} />}
           {page === "教师管理" && (
             <section className="table">
               <div className="table-heading"><h2>教师名册</h2><small>{data.users.filter(u => u.role === 1).length} 名教师</small></div>
@@ -882,11 +886,94 @@ function App() {
                     api={api}
                   />
                 ))}
-              {isGradePage && gradeView === "trend" && <GradeTrend data={data} user={user} revision={rev} />}
               {isGradePage && gradeView === "ranking" && <ClassRanking data={data} username={user.username} revision={rev} api={api} />}
-              {isGradePage && (gradeView === "distribution" || gradeView === "averages") &&
-                <AssessmentWorkspace data={data} user={user} revision={rev} api={api} refresh={refresh} chart={gradeView} />}
+              {isGradePage && gradeView === "analysis" && <ClassAnalysis data={data} user={user} revision={rev} api={api} refresh={refresh} />}
+              {isGradePage && gradeView === "published" && <AssessmentWorkspace data={data} user={user} revision={rev}
+                api={api} refresh={refresh} showRadar={() => changePage("成绩分析")} />}
               {(studentTable || stats) && filter}
+              {showGradeDetails && selectedCourse && user.role !== 2 && showScopedGrades && <Metrics items={[
+                { label: user.role === 1 ? "应录入" : "当前筛选学生", value: selectedGroup?.total ?? matched.length },
+                { label: "已登记", value: selectedGroup?.done ?? matched.length - missing.length, detail: "含缺考、缓考" },
+                { label: "未录入", value: selectedGroup ? selectedGroup.total - selectedGroup.done : missing.length },
+                user.role === 1 ? { label: "完成率", value: (selectedGroup?.total ?? matched.length)
+                  ? Math.round((selectedGroup?.done ?? matched.length - missing.length) / (selectedGroup?.total ?? matched.length) * 100) + "%" : "—" }
+                  : { label: "平均分", value: scoreSummary(matched.flatMap(s => { const value = score(s); return value === null ? [] : [value]; })).average },
+              ]} />}
+              {showGradeDetails && user.role !== 2 && <div className="actions grade-actions">
+              {page === "成绩管理" && showGradeDetails && (
+                <>
+                  <button disabled={!recordableRows.length}
+                    onClick={() => openGrade(recordableRows.find(s => gradeValue(s) === null) ?? recordableRows[0])}>
+                    录入成绩
+                  </button>
+                  {canImportAssessment && <button className="secondary" aria-expanded={batchOpen}
+                    onClick={() => setBatchOpen(open => !open)}>批量导入</button>}
+                  {!gradingExam && <label className="fileButton">
+                    导入 CSV
+                    <input
+                      type="file"
+                      disabled={busy}
+                      accept=".csv"
+                      onChange={async (e) => {
+                        const f = e.target.files?.[0];
+                        if (!f) return;
+                        try {
+                          if (!cls) throw Error("请先选择班级");
+                          const text = await f.text();
+                          await previewCsv(text, Number(cls), false);
+                        } catch (e) {
+                          setError(String(e));
+                        }
+                        e.target.value = "";
+                      }}
+                    />
+                  </label>}
+                  {gradingExam && selectedGroup && !gradingExam.published && !selectedGroup.submitted &&
+                    <button className="secondary" disabled={busy || selectedGroup.done !== selectedGroup.total}
+                      onClick={() => void submitClassGrades()}>提交本班本科成绩</button>}
+                </>
+              )}
+              {showGradeDetails && showScopedGrades && (
+                <button
+                  className="secondary"
+                  onClick={async () => {
+                    try {
+                      const params = new URLSearchParams(cls ? { classId: cls } : {});
+                      const assessment = queryAssessment ?? gradingExam;
+                      const selectedRound = queryRound ?? round;
+                      if (selectedCourse) params.set("course", selectedCourse);
+                      if (assessment) params.set("id", assessment.id);
+                      if (selectedRound) params.set("roundId", String(selectedRound.id));
+                      const route = assessment ? "/api/assessments/export" : "/api/export";
+                      const r = await fetch(params.size ? route + "?" + params : route);
+                      if (!r.ok) throw Error("导出失败");
+                      const a = document.createElement("a");
+                      a.href = URL.createObjectURL(await r.blob());
+                      a.download = queryTarget || activeTarget ? "考试成绩.csv" : "当前成绩.csv";
+                      a.click();
+                      URL.revokeObjectURL(a.href);
+                    } catch (e) {
+                      setError(String(e));
+                    }
+                  }}
+                >
+                  导出 CSV
+                </button>
+              )}
+              </div>}
+              {showGradeDetails && progressError?.key === progressKey && <p className="error" role="alert">{progressError.message}</p>}
+              {showGradeDetails && gradingExam && selectedGroup && <p className="grade-progress">
+                <span className={"status " + (gradingExam.published || selectedGroup.submitted ? "pass" : "missing")}>
+                  {gradingExam.published ? "已发布" : selectedGroup.submitted ? "已提交" : selectedGroup.done === selectedGroup.total ? "待提交" : "录入中"}
+                </span>
+              </p>}
+              {showGradeDetails && batchOpen && canImportAssessment && gradingExam && selectedGroup && <section className="panel">
+                <h2>批量导入考试成绩</h2>
+                <a href={"/api/assessments/export?" + new URLSearchParams({ id: gradingExam.id,
+                  classId: String(selectedGroup.classId), course: user.course, template: "1" })}>下载 CSV 模板</a>
+                <BatchForm key={gradingExam.id + ":" + selectedGroup.classId} exam={gradingExam} classId={selectedGroup.classId}
+                  api={api} saved={async () => { setBatchOpen(false); setNote("成绩已导入"); await refresh(); }} />
+              </section>}
               {page === "成绩管理" && showGradeDetails && gradingExam?.canSetRule &&
                 <RuleForm key={gradingExam.id + JSON.stringify(gradingExam.rule)} rule={gradingExam.rule} busy={busy} save={saveGradeRule} />}
               {(studentTable || stats) && adminQuery && queryTarget && !scopedReport &&
@@ -898,12 +985,6 @@ function App() {
                 <p className="grade-entry-course">当前成绩取自学生档案，同科分数也可能来自不同场次。</p>}
               {studentTable && showScopedGrades && (
                 <>
-                  {showGradeDetails && selectedCourse && <Metrics items={[
-                    { label: "当前筛选学生", value: matched.length },
-                    { label: "已登记", value: matched.length - missing.length, detail: "含缺考、缓考" },
-                    { label: "未录入", value: missing.length },
-                    { label: "平均分", value: scoreSummary(matched.flatMap(s => { const value = score(s); return value === null ? [] : [value]; })).average },
-                  ]} />}
                   <section className="table student-grid">
                     <div className="table-heading"><h2>{showGradeDetails ? "成绩明细" : "学生名单"}</h2><small>共 {rows.length} 名学生</small></div>
                     <table>

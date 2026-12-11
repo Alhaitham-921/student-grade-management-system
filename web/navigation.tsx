@@ -10,24 +10,32 @@ const icons: Record<string, string> = {
   "系统管理": "M3 5h18 M3 12h18 M3 19h18 M8 3v4 M16 10v4 M10 17v4",
   "账号设置": "M20 21v-2a5 5 0 0 0-5-5H9a5 5 0 0 0-5 5v2 M16 7a4 4 0 1 1-8 0 4 4 0 0 1 8 0Z",
 };
-const groups = [
-  { label: "概览", pages: ["系统首页"] },
-  { label: "教学业务", pages: ["成绩查询", "成绩管理", "我的成绩", "考生成绩分析", "考试管理", "考试成绩", "授权学生"] },
-  { label: "基础档案", pages: ["学生管理", "教师管理", "班级管理"] },
-  { label: "设置", pages: ["系统管理", "账号设置"] },
+export const homePages = ["工作台", "工作台", "个人首页"] as const;
+export const roleNavigation = [
+  [{ pages: ["工作台"] },
+   { label: "教学业务", pages: ["考试管理", "成绩查询", "学生成绩档案"] },
+   { label: "基础资料", pages: ["学生管理", "教师管理", "班级管理"] },
+   { label: "系统设置", pages: ["系统管理", "账号设置"] }],
+  [{ pages: ["工作台"] },
+   { label: "教学任务", pages: ["成绩管理", "考试任务", "成绩复核"] },
+   { label: "教学分析", pages: ["成绩分析", "授权学生"] },
+   { label: "个人设置", pages: ["账号设置"] }],
+  [{ pages: ["个人首页"] },
+   { label: "学习成绩", pages: ["我的成绩", "成绩分析", "成绩复核"] },
+   { label: "个人设置", pages: ["账号设置"] }],
 ];
 
-export function Navigation({ pages, active, locked, navigate }: {
-  pages: string[]; active: string; locked: boolean; navigate: (page: string) => void;
+export function Navigation({ role, active, locked, navigate }: {
+  role: 0 | 1 | 2; active: string; locked: boolean; navigate: (page: string) => void;
 }) {
-  return <nav aria-label="主导航">{groups.map(group => {
-    const links = group.pages.filter(page => pages.includes(page));
-    return links.length ? <div className="nav-group" key={group.label}>
-      <span>{group.label}</span>
-      {links.map(page => <button key={page} className={active === page ? "active" : undefined}
+  return <nav aria-label="主导航">{roleNavigation[role].map(group =>
+    <div className="nav-group" key={group.label ?? group.pages[0]}>
+      {group.label && <span>{group.label}</span>}
+      {group.pages.map(page => <button key={page} className={active === page ? "active" : undefined}
         aria-current={active === page ? "page" : undefined} disabled={locked && page !== "账号设置"} onClick={() => navigate(page)}>
-        <svg viewBox="0 0 24 24" aria-hidden="true"><path d={icons[page] ?? icons[page.startsWith("考试") ? "考试" : "成绩"]} /></svg>{page}
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d={icons[page] ??
+          (page === homePages[role] ? icons["系统首页"] : page.startsWith("考试") ? icons["考试"] : icons["成绩"])} /></svg>{page}
       </button>)}
-    </div> : null;
-  })}</nav>;
+    </div>
+  )}</nav>;
 }
