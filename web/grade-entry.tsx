@@ -24,10 +24,10 @@ export function RuleForm({ rule, busy, save }: {
       <label>录入方式<select value={weighted ? "weighted" : "single"} onChange={e => setWeighted(e.target.value === "weighted")}>
         <option value="single">单项成绩</option><option value="weighted">平时 + 期末</option>
       </select></label>
-      <label>科目满分<input name="maximum" type="number" required min="0.01" max="10000" step="any" defaultValue={rule.maximum} /></label>
+      <label>科目满分<input name="maximum" type="number" required min="0.01" max="10000" step="0.01" defaultValue={rule.maximum} /></label>
       {weighted && <>
-        <label>平时满分<input name="usualMax" type="number" required min="0.01" max="10000" step="any" defaultValue={rule.usualMax ?? 100} /></label>
-        <label>期末满分<input name="finalMax" type="number" required min="0.01" max="10000" step="any" defaultValue={rule.finalMax ?? 100} /></label>
+        <label>平时满分<input name="usualMax" type="number" required min="0.01" max="10000" step="0.01" defaultValue={rule.usualMax ?? 100} /></label>
+        <label>期末满分<input name="finalMax" type="number" required min="0.01" max="10000" step="0.01" defaultValue={rule.finalMax ?? 100} /></label>
         <label>平时占比（%）<input name="usualWeight" type="number" required min="0" max="100" step="any" defaultValue={rule.weights?.usual ?? 40} /></label>
         <label>期末占比（%）<input name="finalWeight" type="number" required min="0" max="100" step="any" defaultValue={rule.weights?.final ?? 60} /></label>
       </>}
@@ -36,10 +36,12 @@ export function RuleForm({ rule, busy, save }: {
   </details>;
 }
 
+const scoreText = (score: number) => String(Number(score.toFixed(2)));
+
 export function ComponentInputs({ rule, components }: Pick<GradeDetails, "rule" | "components">) {
   return <div className="assessment-inline">
-    <label>平时成绩（0–{rule.usualMax}）<input name="usual" type="number" required min="0" max={rule.usualMax} step="any" defaultValue={components?.usual} /></label>
-    <label>期末成绩（0–{rule.finalMax}）<input name="final" type="number" required min="0" max={rule.finalMax} step="any" defaultValue={components?.final} /></label>
+    <label>平时成绩（0–{rule.usualMax}）<input name="usual" type="number" required min="0" max={rule.usualMax} step="0.01" defaultValue={components && scoreText(components.usual)} /></label>
+    <label>期末成绩（0–{rule.finalMax}）<input name="final" type="number" required min="0" max={rule.finalMax} step="0.01" defaultValue={components && scoreText(components.final)} /></label>
   </div>;
 }
 
@@ -89,7 +91,7 @@ export function GradeEntry({ target, targets, student, choices, onSelect, course
   const existing = round ? student.roundScores?.[round.id] !== undefined : student.grades.some(grade => grade.course === course);
   const [mode, setMode] = useState(existing ? "correct" : "new");
   const [exam, setExam] = useState(initialExam);
-  const [score, setScore] = useState(typeof row?.value === "number" ? String(row.value) : "");
+  const [score, setScore] = useState(typeof row?.value === "number" ? scoreText(row.value) : "");
   const [history, setHistory] = useState<ExamRecord[]>([]);
   const [assessmentHistory, setAssessmentHistory] = useState<Correction[]>();
   const [record, setRecord] = useState<number>();
@@ -107,7 +109,7 @@ export function GradeEntry({ target, targets, student, choices, onSelect, course
       if (!last) throw Error("没有可更正的考试");
       setHistory(records);
       setRecord(last.record);
-      setScore(String(last.score));
+      setScore(scoreText(last.score));
     }).catch(e => { if (!controller.signal.aborted) setHistoryFailure(historyError(e)); });
     return () => controller.abort();
   }, [student.id, course, revision, mode, round, assessment]);
@@ -161,10 +163,10 @@ export function GradeEntry({ target, targets, student, choices, onSelect, course
     {!assessment && (mode === "new" ? !round && <label>考试名称<input required value={exam} onChange={e => setExam(e.target.value)} /></label> :
       <label>选择考试<select value={record ?? ""} onChange={event => {
         const selected = history.find(item => item.record === Number(event.target.value));
-        if (selected) { setRecord(selected.record); setScore(String(selected.score)); }
+        if (selected) { setRecord(selected.record); setScore(scoreText(selected.score)); }
       }}>
         {history.map((item, i) => <option key={item.record} value={item.record}>
-          {i + 1}. {item.exam || "未命名考试"} · {item.time} · {item.score} 分
+          {i + 1}. {item.exam || "未命名考试"} · {item.time} · {scoreText(item.score)} 分
         </option>)}
       </select></label>)}
     {(assessment ? hasAssessmentGrade : mode === "correct") && <section aria-label="历史修改记录">
@@ -176,7 +178,7 @@ export function GradeEntry({ target, targets, student, choices, onSelect, course
     </section>}
     {correcting && <label>更正原因<input name="reason" required maxLength={100} /></label>}
     {assessment?.rule.weights ? <ComponentInputs rule={assessment.rule} components={row?.components} /> :
-      <label>成绩（0–{assessment?.rule.maximum ?? 100}）<input name="score" required type="number" min="0" max={assessment?.rule.maximum ?? 100} step="any"
+      <label>成绩（0–{assessment?.rule.maximum ?? 100}，最多两位小数）<input name="score" required type="number" min="0" max={assessment?.rule.maximum ?? 100} step="0.01"
         value={score} onChange={event => setScore(event.target.value)} /></label>}
     {error && <p role="alert">{error}</p>}
     <fieldset className="grade-buttons" disabled={busy || (assessment ? !row || row.locked :

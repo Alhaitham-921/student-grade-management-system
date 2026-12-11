@@ -1,4 +1,5 @@
 import { randomUUID } from "node:crypto";
+import { decimalScore, extraScoreDecimals, hasScorePrecision, scorePrecisionError } from "./score-input.mjs";
 
 const defaults = ["周测", "月考", "期中考", "期末考", "专题小测", "平时成绩", "期末成绩"];
 const special = ["缺考", "缓考"];
@@ -84,6 +85,9 @@ const inRange = (value, max) => Number.isFinite(value) && value >= 0 && value <=
 const validValue = (value, rule) => special.includes(value) || (rule.weights
   ? !!componentsOf(value) && inRange(value.usual, rule.usualMax) && inRange(value.final, rule.finalMax)
   : inRange(value, rule.maximum));
+const preciseValue = value => special.includes(value) || (componentsOf(value)
+  ? hasScorePrecision(value.usual) && hasScorePrecision(value.final)
+  : hasScorePrecision(value));
 const valueAt = (exam, id, course) => {
   const grade = storedGrade(exam, id, course);
   if (!componentsOf(grade)) return grade;
@@ -313,6 +317,7 @@ export function mountAssessments(app, { rpc, readCommittedAudit, parseCSV }) {
       if (!m || m.classId !== classId || !canWriteMember(m, ctx.user, ctx.visible))
         problem("学生不在本场考试的任教名单中", 403);
       if (seen.has(id) || !validValue(value, ruleAt(exam, course))) problem("学号重复或成绩超出当前评分规则");
+      if (!preciseValue(value)) problem(scorePrecisionError);
       seen.add(id);
       const before = valueAt(exam, id, course);
       if (before !== null && !overwrite) problem("已有成绩，请确认更正");
@@ -377,7 +382,7 @@ export function mountAssessments(app, { rpc, readCommittedAudit, parseCSV }) {
       if (ruleLocked(exam, user.course))
         problem("本科目已有提交或发布记录，无法调整评分规则", 409);
       const { maximum, weighted, usualMax, finalMax, usualWeight, finalWeight } = req.body;
-      const validMaximum = value => inRange(value, 10000) && value >= 0.01;
+      const validMaximum = value => inRange(value, 10000) && value >= 0.01 && hasScorePrecision(value);
       if (!validMaximum(maximum) || typeof weighted !== "boolean") problem("请填写有效的科目满分");
       if (weighted && (!validMaximum(usualMax) || !validMaximum(finalMax) || !inRange(usualWeight, 100)
           || !inRange(finalWeight, 100) || Math.abs(usualWeight + finalWeight - 100) > 1e-9))
@@ -416,6 +421,7 @@ export function mountAssessments(app, { rpc, readCommittedAudit, parseCSV }) {
       if (kind === "resolve" && course === user.course && canWriteMember(member, user, visible) && review && !review.response) {
         const value = req.body.value;
         if (value !== undefined && !validValue(value, ruleAt(exam, course))) problem("更正成绩无效");
+        if (value !== undefined && !preciseValue(value)) problem(scorePrecisionError);
         const after = componentsOf(value) ? { usual: value.usual, final: value.final } : value;
         return save(ctx, res, revision, kind, [{ id, student, course, response: reason, before, after }]);
       }
@@ -477,7 +483,7 @@ export function mountAssessments(app, { rpc, readCommittedAudit, parseCSV }) {
     if (parsed[0]?.fields[0] === "学号" && parsed[0].fields[3] === columns[0]) parsed.shift();
     if (!parsed.length || parsed.length > 250) problem("请选择含 1 至 250 条记录的 CSV");
     const seen = new Set();
-    const number = value => /^\d+(?:\.\d+)?$/.test(value) ? Number(value) : null;
+    const number = value => decimalScore.test(value) ? Number(value) : null;
     const rows = parsed.map(({ fields: [id, name, course, ...grades], line }) => {
       const member = exam.members.get(id);
       const [first, second] = grades.map(value => value.trim());
@@ -489,6 +495,7 @@ export function mountAssessments(app, { rpc, readCommittedAudit, parseCSV }) {
         : name && name !== member.name ? "姓名不匹配"
         : course !== user.course ? "科目与任教科目不符"
         : seen.has(id) ? "学号重复"
+        : [first, second].some(value => extraScoreDecimals.test(value)) ? scorePrecisionError
         : !validValue(score, rule) ? "成绩须符合评分规则。缺考或缓考填在首个成绩列"
         : original !== null && overwrite !== true ? "已有记录，请确认更正" : "";
       seen.add(id);

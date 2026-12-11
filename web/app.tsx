@@ -1,7 +1,7 @@
 import { Dashboard, Metrics, ScoreDistribution, scoreSummary } from "./dashboard";
 import { Navigation } from "./navigation";
 import { AssessmentWorkspace } from "./assessment-workspace";
-import { ExamRadar } from "./exam-radar";
+import { StudentAnalysis } from "./exam-radar";
 import { GradeEntry, RuleForm, gradeTargetCategory, gradeTargetLabel, type GradeInput, type GradeTarget } from "./grade-entry";
 import { BookIcon, Status, MyScores } from "./components";
 import { ClassRanking } from "./class-ranking";
@@ -35,7 +35,8 @@ const pageDescriptions: Record<string, string> = {
   班级管理: "维护班级名称、状态及授课教师。",
   成绩查询: "按科目、班级和考试查阅成绩与统计。",
   成绩管理: "核对任教科目的成绩进度，录入或更正成绩。",
-  我的成绩: "查看个人成绩、变化趋势及班级排名。",
+  我的成绩: "查看个人成绩及班级排名。",
+  考生成绩分析: "按考试时间查看个人成绩、学科趋势和雷达图。",
   考试管理: "安排考试，跟进成绩登记、提交与发布。",
   考试成绩: "查看已发布的考试成绩及复核进度。",
   授权学生: "查阅已授权学生的档案与成绩。",
@@ -46,8 +47,7 @@ const names = ["管理员", "教师", "学生"];
 const gradeViews = {
   details: "成绩明细",
   statistics: "统计分析",
-  trend: "成绩趋势",
-  radar: "考核雷达图",
+  trend: "班级成绩趋势",
   ranking: "班级排名",
   distribution: "考试分数分布",
   averages: "同类考试均分",
@@ -139,13 +139,14 @@ function App() {
           "教师管理",
           "班级管理",
           gradePage,
+          "考生成绩分析",
           "考试管理",
           "系统管理",
           "账号设置",
         ]
       : user?.role === 1
-        ? [gradePage, "考试管理", "授权学生", "账号设置"]
-        : [gradePage, "考试成绩", "账号设置"];
+        ? [gradePage, "考生成绩分析", "考试管理", "授权学生", "账号设置"]
+        : [gradePage, "考生成绩分析", "考试成绩", "账号设置"];
   async function refresh() {
     setLoading(true);
     try {
@@ -569,8 +570,8 @@ function App() {
   const showGradeDetails = isGradePage && gradeView === "details";
   const stats = isGradePage && gradeView === "statistics";
   const viewOptions: GradeView[] = user.role === 2
-    ? ["details", "trend", "radar", "ranking"]
-    : ["details", "statistics", "trend", "radar", "distribution", "averages"];
+    ? ["details", "ranking"]
+    : ["details", "statistics", "trend", "distribution", "averages"];
   const studentTable = [
     "学生管理",
     "授权学生",
@@ -751,7 +752,8 @@ function App() {
             </div>
           )}
           {(page === "考试管理" || page === "考试成绩") && <AssessmentWorkspace data={data} user={user} revision={rev}
-            api={api} refresh={refresh} showRadar={() => changePage(gradePage, "radar")} />}
+            api={api} refresh={refresh} showRadar={() => changePage("考生成绩分析")} />}
+          {page === "考生成绩分析" && <StudentAnalysis data={data} user={user} revision={rev} />}
           {loading && !data.students.length && <p className="load-state" role="status">正在读取工作区数据…</p>}
           {page === "系统首页" && <Dashboard data={data} courses={courses} navigate={changePage} />}
           {page === "教师管理" && (
@@ -881,8 +883,6 @@ function App() {
                   />
                 ))}
               {isGradePage && gradeView === "trend" && <GradeTrend data={data} user={user} revision={rev} />}
-              {isGradePage && gradeView === "radar" && <ExamRadar data={data} user={user} revision={rev}
-                manage={() => changePage("考试管理")} />}
               {isGradePage && gradeView === "ranking" && <ClassRanking data={data} username={user.username} revision={rev} api={api} />}
               {isGradePage && (gradeView === "distribution" || gradeView === "averages") &&
                 <AssessmentWorkspace data={data} user={user} revision={rev} api={api} refresh={refresh} chart={gradeView} />}
@@ -964,7 +964,7 @@ function App() {
                                       : "score-value"
                                   }
                                 >
-                                  {gradeValue(s) ?? "未录入"}
+                                  {typeof gradeValue(s) === "number" ? Number(score(s)!.toFixed(2)) : gradeValue(s) ?? "未录入"}
                                   {score(s) !== null && maximum !== 100 && ` / ${maximum}`}
                                   {gradeDetails(s)?.components && <small className="grade-entry-course">
                                     平时 {gradeDetails(s)?.components?.usual} · 期末 {gradeDetails(s)?.components?.final}
@@ -1490,7 +1490,7 @@ function App() {
                                   ? "number"
                                   : "text"
                             }
-                            step="any"
+                            step={k === "score" ? "0.01" : "any"}
                             value={String(v)}
                             onChange={(e) =>
                               setDrawer({

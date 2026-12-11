@@ -1,5 +1,8 @@
 import { useEffect, useState } from "react";
 import type { ExamProfile, Snapshot, User } from "./types";
+import { GradeTrend } from "./grade-trend";
+
+const formatScore = (score: number) => Number(score.toFixed(2));
 
 const asPercent = (exam: ExamProfile, course: string, score: number | null) =>
   score === null ? null : score / (exam.maximums?.[course] ?? 100) * 100;
@@ -42,8 +45,8 @@ function RadarPlot({ entries, comparison }: { entries: [string, number | null][]
   </svg>;
 }
 
-export function ExamRadar({ data, user, revision, manage }: {
-  data: Snapshot; user: User; revision: number; manage: () => void;
+export function StudentAnalysis({ data, user, revision }: {
+  data: Snapshot; user: User; revision: number;
 }) {
   const [student, setStudent] = useState("");
   const [selection, setSelection] = useState("");
@@ -59,7 +62,8 @@ export function ExamRadar({ data, user, revision, manage }: {
       .then(async response => {
         const json = await response.json();
         if (!response.ok || json.error) throw Error(json.error || "读取考核失败");
-        setResult({ key, rounds: json.data });
+        const rounds: ExamProfile[] = json.data;
+        setResult({ key, rounds: [...rounds].sort((a, b) => b.date.localeCompare(a.date)) });
       }).catch(e => { if (!controller.signal.aborted) setResult({ key, rounds: [], error: String(e) }); });
     return () => controller.abort();
   }, [id, key]);
@@ -70,19 +74,23 @@ export function ExamRadar({ data, user, revision, manage }: {
   const earlier = round?.category && round.term ? rounds.slice(rounds.indexOf(round) + 1).find(r =>
     r.category === round.category && r.term === round.term && entries.some(([course]) => typeof r.scores[course] === "number")) : undefined;
   const comparison = compare && earlier ? earlier : undefined;
-  return <section className="panel exam-radar">
-    {user.role === 0 && <button className="secondary" onClick={manage}>创建或管理考试</button>}
-    <div className="filters">
-      {user.role !== 2 && <label>学生<select aria-label="查看学生" value={id ?? ""} onChange={e => setStudent(e.target.value)}>
+  return <div className="student-analysis">
+    {user.role !== 2 && <div className="filters analysis-student">
+      <label>考生<select aria-label="查看学生" value={id ?? ""} onChange={e => { setStudent(e.target.value); setSelection(""); setCompare(false); }}>
         {data.students.map(s => <option key={s.id} value={s.id}>{s.name} · {s.id}</option>)}
-      </select></label>}
+      </select></label>
+    </div>}
+    {loaded?.error ? <p role="alert">{loaded.error}</p> : !id ? <p>暂无可查看的学生。</p> :
+      !loaded ? <p role="status">正在读取考核…</p> : !round ? <p>暂无统一考核或具名考试记录。</p> : <>
+    <div className="analysis-charts">
+      <section className="panel exam-radar">
+      <h2>考核雷达图</h2>
+      <div className="filters">
       {round && <label>考核轮次<select aria-label="查看考核轮次" value={String(round.id)} onChange={e => setSelection(e.target.value)}>
         {rounds.map(r => <option key={r.id} value={String(r.id)}>{r.date} · {r.type}{r.legacy ? "（历史记录）" : ""}</option>)}
       </select></label>}
       {earlier && <label><input type="checkbox" checked={compare} onChange={e => setCompare(e.target.checked)} />对比上次同类考试</label>}
     </div>
-    {loaded?.error ? <p role="alert">{loaded.error}</p> : !id ? <p>暂无可查看的学生。</p> :
-      !loaded ? <p role="status">正在读取考核…</p> : !round ? <p>暂无统一考核或具名考试记录。</p> :
       <div key={key + ":" + round.id + ":" + (comparison?.id ?? "")}>
         <h2>{current.name} · {round.type}</h2>
         <p>{round.date} · 已登记 {entries.filter(([course,v]) => v !== null || round.statuses?.[course]).length} / {entries.length} 科</p>
@@ -92,8 +100,8 @@ export function ExamRadar({ data, user, revision, manage }: {
           {entries.length >= 3 && <RadarPlot entries={entries.map(([c, v]) => [c, asPercent(round, c, v)])}
             comparison={comparison && entries.map(([c]) => asPercent(comparison, c, comparison.scores[c] ?? null))} />}
           <dl className="radar-values">{entries.map(([course, score]) => <div key={course}>
-            <dt>{course}</dt><dd>{score === null ? round.legacy ? "待核对" : (round.statuses?.[course] ?? "未录入") : `${score} / ${round.maximums?.[course] ?? 100} 分`}</dd>
-            {comparison && typeof comparison.scores[course] === "number" && <small>上次 {comparison.scores[course]} 分
+            <dt>{course}</dt><dd>{score === null ? round.legacy ? "待核对" : (round.statuses?.[course] ?? "未录入") : `${formatScore(score)} / ${round.maximums?.[course] ?? 100} 分`}</dd>
+            {comparison && typeof comparison.scores[course] === "number" && <small>上次 {formatScore(comparison.scores[course])} 分
               {score !== null && (round.maximums?.[course] ?? 100) === (comparison.maximums?.[course] ?? 100) &&
                 " · 变化 " + ((score - comparison.scores[course] > 0 ? "+" : "") + Number((score - comparison.scores[course]).toFixed(2)) + " 分")}</small>}
             <span className="score-track">{score !== null && <i style={{ width: asPercent(round, course, score) + "%" }} />}</span>
@@ -102,6 +110,23 @@ export function ExamRadar({ data, user, revision, manage }: {
           </div>)}</dl>
         </div>
         <small>{entries.length < 3 ? "分数条按科目满分折算。" : "每圈为满分的 25%，外圈为满分。缺少分数的轴留空。"}</small>
-      </div>}
-  </section>;
+      </div>
+      </section>
+      <GradeTrend key={id} data={data} user={user} revision={revision} profiles={rounds} onExamSelect={setSelection} />
+    </div>
+    <section className="panel analysis-history">
+      <h2>历史考试成绩</h2>
+      <ol>{rounds.map(exam => <li key={exam.id} className={exam.id === round.id ? "selected" : undefined}>
+        <time dateTime={exam.date}>{exam.date}</time>
+        <div>
+          <button className="link" aria-pressed={exam.id === round.id} onClick={() => setSelection(String(exam.id))}>{exam.type}</button>
+          <ul>{Object.entries(exam.scores).map(([course, score]) => <li key={course}>
+            <span>{course}</span><strong>{score === null ? exam.statuses?.[course] ?? (exam.legacy ? "待核对" : "未录入")
+              : `${formatScore(score)} / ${exam.maximums?.[course] ?? 100}`}</strong>
+          </li>)}</ul>
+        </div>
+      </li>)}</ol>
+    </section>
+    </>}
+  </div>;
 }

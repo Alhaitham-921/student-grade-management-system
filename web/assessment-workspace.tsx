@@ -9,6 +9,7 @@ type Api = <T>(url: string, body?: unknown) => Promise<Result<T>>;
 type Change = (values: Record<string, unknown>) => Promise<boolean>;
 const endpoint = (route: string, params: Record<string, string>) => "/api/assessments/" + route + "?" + new URLSearchParams(params);
 const sortable = (v: AssessmentValue) => typeof v === "number" ? v : -1;
+const scoreText = (value: number) => Number(value.toFixed(2));
 
 function Setup({ data, user, categories, busy, change }: {
   data: Snapshot; user: User; categories: string[]; busy: boolean; change: Change;
@@ -16,7 +17,7 @@ function Setup({ data, user, categories, busy, change }: {
   const month = new Date().getMonth() + 1, year = new Date().getFullYear();
   const yearStart = month >= 9 ? year : year - 1;
   return <div className="panel assessment-setup">
-    <details><summary>{user.role === 0 ? "创建统一考核" : "新建自定义考试"}</summary>
+    <details><summary>{user.role === 0 ? "创建统一考核" : "新建考试"}</summary>
       <form onSubmit={async e => {
         e.preventDefault();
         const form = e.currentTarget, fields = new FormData(form);
@@ -56,7 +57,7 @@ function GradeFields({ row: { value: initial, rule, components }, allowUnchanged
       <option value="score">已评分</option><option>缺考</option><option>缓考</option>
     </select></label>
     {status === "score" && (rule.weights ? <ComponentInputs rule={rule} components={components} />
-      : <label>分数<input name="score" type="number" min="0" max={rule.maximum} step="any" required defaultValue={typeof initial === "number" ? initial : ""} /></label>)}
+      : <label>分数<input name="score" type="number" min="0" max={rule.maximum} step="0.01" required defaultValue={typeof initial === "number" ? Number(initial.toFixed(2)) : ""} /></label>)}
   </div>;
 }
 
@@ -92,7 +93,9 @@ function BatchForm({ exam, classId, api, saved }: { exam: Assessment; classId: n
   const [preview, setPreview] = useState<{ token: string; rows: ImportRow[] }>();
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
-  return <details><summary>批量导入本轮成绩</summary>
+  const errors = preview?.rows.filter(row => row.error).length ?? 0;
+  return <div className="exam-import">
+    <p>使用本场 CSV 模板。成绩最多两位小数。</p>
     <form onSubmit={async e => {
       e.preventDefault();
       if (!file) return;
@@ -108,8 +111,9 @@ function BatchForm({ exam, classId, api, saved }: { exam: Assessment; classId: n
     </form>
     {error && <p className="error" role="alert">{error}</p>}
     {preview && <>
-      <div className="table"><table><thead><tr>{["文件行","学号","姓名","原成绩","导入值","核对结果"].map(x => <th key={x}>{x}</th>)}</tr></thead>
-        <tbody>{preview.rows.map(r => <tr key={r.line}><td>{r.line}</td><td>{r.id}</td><td>{r.name}</td>
+      <p role="status">共 {preview.rows.length} 行，{errors ? `${errors} 行需要修正` : "全部通过校验"}</p>
+      <div className="table import-preview" tabIndex={0} aria-label="导入预览"><table><thead><tr>{["文件行","学号","姓名","原成绩","导入值","核对结果"].map(x => <th key={x}>{x}</th>)}</tr></thead>
+        <tbody>{[...preview.rows].sort((a, b) => Number(!!b.error) - Number(!!a.error)).map(r => <tr key={r.line} className={r.error ? "import-error" : undefined}><td>{r.line}</td><td>{r.id}</td><td>{r.name}</td>
           <td>{assessmentValue(r.original)}</td><td>{r.raw}</td><td>{r.error || (r.original === null ? "新增" : "更正")}</td></tr>)}</tbody>
       </table></div>
       {preview.rows.some(r => r.error) ? <p role="status">请修正错误后重新预览。</p> : <form onSubmit={async e => {
@@ -123,7 +127,7 @@ function BatchForm({ exam, classId, api, saved }: { exam: Assessment; classId: n
         <button disabled={busy}>确认整批导入</button>
       </form>}
     </>}
-  </details>;
+  </div>;
 }
 
 function ReviewForm({ exam, row, user, busy, change }: { exam: Assessment; row: AssessmentRow; user: User; busy: boolean; change: Change }) {
@@ -165,6 +169,7 @@ export function AssessmentWorkspace({ data, user, revision, api, refresh, showRa
   data: Snapshot; user: User; revision: number; api: Api; refresh: () => Promise<void>;
   showRadar?: () => void; chart?: "distribution" | "averages";
 }) {
+  const [module, setModule] = useState("schedule");
   const [index, setIndex] = useState<AssessmentIndex>({ exams: [], categories: [] });
   const [report, setReport] = useState<{ id: string; data: AssessmentDetail; revision: number }>();
   const [selection, setSelection] = useState("");
@@ -208,6 +213,9 @@ export function AssessmentWorkspace({ data, user, revision, api, refresh, showRa
   const writable = rows.filter(r => r.writable);
   const group = groups.find(g => g.classId === classId && g.course === course);
   const canEdit = !!exam && writable.length > 0 && (exam.published || !group?.submitted);
+  const modules = user.role === 0 ? [["schedule", "考试安排"], ["approval", "审核发布"], ["details", "成绩明细"]]
+    : [["schedule", "考试安排"], ["entry", "成绩录入"], ["import", "成绩导入"], ["details", "成绩明细"]];
+  const showDetails = user.role === 2 || module === "details";
   async function saved() { setReload(value => value + 1); await refresh(); }
   async function change(values: Record<string, unknown>) {
     setBusy(true); setError(""); setNotice("");
@@ -269,8 +277,11 @@ export function AssessmentWorkspace({ data, user, revision, api, refresh, showRa
       ))}
     </>;
   }
-  return <>
-    {user.role !== 2 && <Setup data={data} user={user} categories={index.categories} busy={busy} change={change} />}
+  return <div className="exam-workspace">
+    {user.role !== 2 && <div className="exam-modules" role="group" aria-label="考试管理模块">
+      {modules.map(([value, label]) => <button type="button" key={value} aria-pressed={module === value}
+        onClick={() => { setModule(value); setError(""); setNotice(""); }}>{label}</button>)}
+    </div>}
     {error && <p className="error" role="alert">{error}</p>}
     {notice && <p className="success" role="status">{notice}</p>}
     <section className="panel exam-context">
@@ -278,7 +289,7 @@ export function AssessmentWorkspace({ data, user, revision, api, refresh, showRa
       {examFilters}
       {user.role === 2 && exam && <div className="actions">
         <a href={endpoint("export", { term: term || exam.term })}>下载本学期成绩单</a>
-        <button className="secondary" onClick={showRadar}>查看考核雷达图</button>
+        <button className="secondary" onClick={showRadar}>查看考生成绩分析</button>
       </div>}
       {exam && <div className="exam-context-meta">
         <strong>{exam.title}</strong><span>{exam.date} · {exam.term} · {exam.category}</span>
@@ -287,8 +298,20 @@ export function AssessmentWorkspace({ data, user, revision, api, refresh, showRa
       {!exam && !error && <p className="empty">{user.role === 2 ? "暂无可查看的已发布考试。" : "当前筛选范围暂无考试。"}</p>}
       {exam && !reportData && <p role="status">正在读取考试成绩…</p>}
     </section>
+    {user.role !== 2 && module === "schedule" && <>
+      <Setup data={data} user={user} categories={index.categories} busy={busy} change={change} />
+      {exams.length > 0 && <div className="table"><table>
+        <thead><tr><th>日期</th><th>考试名称</th><th>分类</th><th>班级</th><th>状态</th></tr></thead>
+        <tbody>{exams.map(item => <tr key={item.id}>
+          <td><time dateTime={item.date}>{item.date}</time></td>
+          <td><button className="link" onClick={() => setSelection(item.id)}>{item.title}</button></td>
+          <td>{item.category}</td><td>{item.classes.length} 个班</td>
+          <td><span className={"status " + (item.published ? "pass" : "missing")}>{item.published ? "已发布" : "待发布"}</span></td>
+        </tr>)}</tbody>
+      </table></div>}
+    </>}
     {exam && reportData && <>
-      {user.role === 0 && <section className="panel">
+      {user.role === 0 && module === "approval" && <section className="panel">
         <h2>提交与发布</h2>
         <div className="table"><table><thead><tr><th>考试时班级</th><th>科目</th><th>已登记 / 应考</th><th>状态</th></tr></thead><tbody>
           {groups.map(g => <tr key={g.classId + ":" + g.course}><td>{exam.classes.find(c => c.id === g.classId)?.name}</td>
@@ -298,34 +321,35 @@ export function AssessmentWorkspace({ data, user, revision, api, refresh, showRa
         {!exam.published && <button className="assessment-publish" disabled={busy || !groups.length || groups.some(g => !g.submitted || g.done !== g.total)}
           onClick={() => { if (window.confirm("发布后学生即可查询本轮成绩。确认发布？")) void change({ kind: "publish", id }); }}>发布成绩</button>}
       </section>}
-      {user.role !== 2 && course && <section className="panel assessment-tools">
-        <h2>班级成绩</h2>
-        <div className="filters">
-          {classCourseFilters}
+      {user.role !== 2 && ["entry", "import", "details"].includes(module) && course && <section className="panel assessment-tools">
+        <div className="filters">{classCourseFilters}</div>
+        <div className="actions">
           {classId !== undefined && <a href={endpoint("export", exportParams)}>导出本轮班级成绩</a>}
-          {user.role === 1 && classId !== undefined && <a href={endpoint("export", { ...exportParams, template: "1" })}>下载本轮录入模板</a>}
+          {module === "import" && classId !== undefined && <a href={endpoint("export", { ...exportParams, template: "1" })}>下载 CSV 模板</a>}
         </div>
         {group && <p>{group.done} / {group.total} 人已登记 · {exam.published ? "已发布" : group.submitted ? "已提交" : "录入中"}</p>}
-        {reportData.canSetRule && writable[0] && <RuleForm key={exam.id + JSON.stringify(writable[0].rule)}
+        {module === "entry" && reportData.canSetRule && writable[0] && <RuleForm key={exam.id + JSON.stringify(writable[0].rule)}
           rule={writable[0].rule} busy={busy} save={values => change({ ...values, kind: "rule", id })} />}
         {canEdit && classId !== undefined && <>
-          <GradeForm key={exam.id + ":" + classId} exam={exam} rows={writable} busy={busy} change={change} />
-          <BatchForm key={exam.id + ":" + classId} exam={exam} classId={classId} api={api} saved={saved} />
+          {module === "entry" && <GradeForm key={exam.id + ":" + classId} exam={exam} rows={writable} busy={busy} change={change} />}
+          {module === "import" && <BatchForm key={exam.id + ":" + classId} exam={exam} classId={classId} api={api} saved={saved} />}
         </>}
-        {user.role === 1 && group && !exam.published && !group.submitted &&
+        {!canEdit && (module === "entry" || module === "import") &&
+          <p>{group?.submitted ? "本班本科目已提交。管理员退回后可继续修改。" : "当前班级暂无可录入的学生。"}</p>}
+        {module === "entry" && group && !exam.published && !group.submitted &&
           <button disabled={busy || group.done !== group.total} onClick={() => void change({ kind: "submit", id, classId })}>提交本班本科成绩</button>}
       </section>}
-      {(user.role === 2 || course) ? <section className="panel">
+      {showDetails && ((user.role === 2 || course) ? <section className="panel">
         <h2>{user.role === 2 ? "各科成绩与复核" : "成绩明细"}</h2>
         <div className="table"><table><thead><tr>{user.role !== 2 && <><th>学号</th><th>姓名</th></>}<th>科目</th><th>成绩</th><th className="score-status">状态</th>{user.role !== 2 && <th>名次</th>}<th>复核</th></tr></thead>
           <tbody>{rows.map(r => <tr key={r.student + ":" + r.course}>{user.role !== 2 && <><td>{r.student}</td><td>{r.name}</td></>}
-            <td>{r.course}</td><td className="score-value">{typeof r.value === "number" ? `${r.value} / ${r.rule.maximum} 分` : assessmentValue(r.value)}
-              {r.components && <div><small>平时 {r.components.usual} / {r.rule.usualMax} · 期末 {r.components.final} / {r.rule.finalMax}</small></div>}</td>
+            <td>{r.course}</td><td className="score-value">{typeof r.value === "number" ? `${scoreText(r.value)} / ${r.rule.maximum} 分` : assessmentValue(r.value)}
+              {r.components && <div><small>平时 {scoreText(r.components.usual)} / {r.rule.usualMax} · 期末 {scoreText(r.components.final)} / {r.rule.finalMax}</small></div>}</td>
             <td>{typeof r.value === "string" ? <span className="status missing">{r.value}</span> : <Status value={r.value} maximum={r.rule.maximum} />}</td>
             {user.role !== 2 && <td>{sortable(r.value) >= 0 ? ranked.indexOf(sortable(r.value)) + 1 : "—"}</td>}<td>
               {exam.published && <ReviewForm exam={exam} row={r} user={user} busy={busy} change={change} />}
             </td></tr>)}</tbody></table>{!rows.length && <p className="empty">当前范围暂无成绩记录。</p>}</div>
-      </section> : <p>请选择科目后查看本场成绩明细。</p>}
+      </section> : <p>请选择科目后查看本场成绩明细。</p>)}
     </>}
-  </>;
+  </div>;
 }

@@ -25,7 +25,7 @@ Copy-Item -LiteralPath $node -Destination (Join-Path $app 'node.exe')
 Copy-Item -LiteralPath $NodeLicense -Destination (Join-Path $app 'LICENSE-Node.txt')
 Copy-Item -LiteralPath (Join-Path $root 'native-web/LICENSE-cJSON') -Destination $app
 Copy-Item -LiteralPath (Join-Path $staging 'native/sgms-worker.exe') -Destination $app
-foreach ($name in 'server.mjs','assessments.mjs','grade-history.mjs','dist') {
+foreach ($name in 'server.mjs','assessments.mjs','grade-history.mjs','score-input.mjs','dist') {
     Copy-Item -LiteralPath (Join-Path $web $name) -Destination $app -Recurse
 }
 Push-Location $web

@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react";
-import type { Result, Snapshot, User } from "./types";
+import type { ExamProfile, Result, Snapshot, User } from "./types";
 
 interface Point {
   time: string;
@@ -8,13 +8,16 @@ interface Point {
   count: number;
   exam: string;
   category: string;
+  id?: string;
 }
 
 const formatScore = (score: number) =>
   score.toLocaleString("zh-CN", { maximumFractionDigits: 2 });
 
-export function GradeTrend({ data, user, revision }: { data: Snapshot; user: User; revision: number }) {
-  const [scope, setScope] = useState("student");
+export function GradeTrend({ data, user, revision, profiles, onExamSelect }: {
+  data: Snapshot; user: User; revision: number; profiles?: ExamProfile[]; onExamSelect?: (id: string) => void;
+}) {
+  const scope = profiles ? "student" : "class";
   const [selection, setSelection] = useState("");
   const [subject, setSubject] = useState("");
   const [result, setResult] = useState<{
@@ -28,14 +31,11 @@ export function GradeTrend({ data, user, revision }: { data: Snapshot; user: Use
   const classOptions = new Map(data.classes.map(record => [record.id, record.name]));
   for (const record of data.publishedClasses ?? [])
     if (!classOptions.has(record.id)) classOptions.set(record.id, record.name);
-  const options = !classScope
-    ? data.students.map((student) => ({ id: student.id, label: student.name + " · " + student.id }))
-    : [...classOptions].map(([id, label]) => ({ id: String(id), label }));
+  const options = [...classOptions].map(([id, label]) => ({ id: String(id), label }));
   const id = options.find((item) => item.id === selection)?.id ?? options[0]?.id;
-  const students = data.students.filter((student) =>
-    scope === "student" ? student.id === id : String(student.classId) === id,
-  );
-  const courses = user.role === 1 ? [user.course] : [
+  const students = data.students.filter(student => String(student.classId) === id);
+  const courses = profiles ? [...new Set(profiles.flatMap(exam => Object.keys(exam.scores)))]
+    : user.role === 1 ? [user.course] : [
     ...new Set([
       ...(classScope ? data.publishedClasses?.find(record => String(record.id) === id)?.courses ?? [] : []),
       ...(data.queryExams ?? []).filter(exam => !classScope || exam.classes.some(record => String(record.id) === id))
@@ -45,7 +45,7 @@ export function GradeTrend({ data, user, revision }: { data: Snapshot; user: Use
     ]),
   ];
   const course = courses.includes(subject) ? subject : courses[0];
-  const url = id && course
+  const url = !profiles && id && course
     ? "/api/grade-trend?" + new URLSearchParams({ scope, id, course, series: "exams" })
     : "";
   useEffect(() => {
@@ -65,35 +65,32 @@ export function GradeTrend({ data, user, revision }: { data: Snapshot; user: Use
     return () => controller.abort();
   }, [url, revision]);
   const displayed = result?.url === url ? result : undefined;
-  const exams = displayed?.points ?? [];
+  const exams: Point[] = profiles && course ? profiles.flatMap(exam => {
+    const score = exam.scores[course];
+    return typeof score === "number" ? [{ id: String(exam.id), time: exam.date, exam: exam.type,
+      category: exam.category ?? "", score, maximum: exam.maximums?.[course], count: 1 }] : [];
+  }).sort((a, b) => a.time.localeCompare(b.time)) : displayed?.points ?? [];
   const categories = [...new Set(exams.map(exam => exam.category))].filter(Boolean);
   const selectedCategory = categories.includes(category) ? category : "";
   const points = selectedCategory ? exams.filter(exam => exam.category === selectedCategory) : exams;
   const point = points[active ?? points.length - 1];
   const showChart = !!point;
-  const x = (index: number) => points.length === 1 ? 322 : 44 + 556 * index / (points.length - 1);
+  const start = Date.parse(points[0]?.time ?? ""), end = Date.parse(points.at(-1)?.time ?? "");
+  const x = (index: number) => start === end ? 322 : 44 + 556 * (Date.parse(points[index].time) - start) / (end - start);
   const y = (score: number) => 214 - score * 1.96;
   const pointY = (item: Point) => y(item.score / (item.maximum ?? 100) * 100);
   return (
     <section className="panel grade-trend">
+      <h2>{classScope ? "班级平均分趋势" : "个人成绩趋势"}</h2>
       <div className="filters">
-        {user.role !== 2 && (
-          <>
-            <label>范围<select value={scope} onChange={(event) => {
-              setScope(event.target.value);
-              setSelection("");
-            }}>
-              <option value="student">个人成绩</option>
-              <option value="class">班级平均分</option>
-            </select></label>
-            <label>{scope === "student" ? "学生" : "班级"}
+        {classScope && (
+            <label>班级
               <select value={id ?? ""} onChange={(event) => setSelection(event.target.value)}>
                 {options.map((item) => <option key={item.id} value={item.id}>{item.label}</option>)}
               </select>
             </label>
-          </>
         )}
-        <label>科目<select value={course ?? ""} onChange={(event) => setSubject(event.target.value)}>
+        <label>科目<select value={course ?? ""} onChange={(event) => { setSubject(event.target.value); setActive(undefined); }}>
           {courses.map((item) => <option key={item}>{item}</option>)}
         </select></label>
         <label>考试类别<select value={selectedCategory} onChange={event => {
@@ -107,7 +104,7 @@ export function GradeTrend({ data, user, revision }: { data: Snapshot; user: Use
       {classScope && <p>已发布考核按考试名单统计，独立考试按当前班级成员统计。{user.role === 1 && "仅统计你有权查看的学生。"}</p>}
       {displayed?.error && <p role="alert">{displayed.error}</p>}
       {url && !displayed && <p role="status">正在加载成绩记录…</p>}
-      {(!url || (displayed && !displayed.error && !points.length)) && <p>{classScope ? "暂无可统计的考试成绩。" : "暂无该科目的考试成绩。"}</p>}
+      {!points.length && (profiles || !url || (displayed && !displayed.error)) && <p>{classScope ? "暂无可统计的考试成绩。" : "暂无该科目的考试成绩。"}</p>}
       {showChart && (
         <>
           <svg key={url} viewBox="0 0 640 245" role="img" aria-label={classScope ? `${course}班级平均分，按考试日期显示` : `${course}成绩曲线，按考试日期显示`}>
@@ -128,7 +125,12 @@ export function GradeTrend({ data, user, revision }: { data: Snapshot; user: Use
           </svg>
           <label className="trend-record">
             查看考试
-            <select value={active ?? points.length - 1} onChange={(event) => setActive(Number(event.target.value))}>
+            <select value={active ?? points.length - 1} onChange={(event) => {
+              const index = Number(event.target.value);
+              setActive(index);
+              const examId = points[index].id;
+              if (examId) onExamSelect?.(examId);
+            }}>
               {points.map((item, index) => <option key={index} value={index}>{index + 1}. {item.exam && `${item.exam} · `}{item.time}</option>)}
             </select>
           </label>

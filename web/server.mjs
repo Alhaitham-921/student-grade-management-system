@@ -1,4 +1,5 @@
 import { mountAssessments, readAssessments, assessmentProfiles, publishedClassTrend, publishedClassOptions, gradingExams, queryExams, scopedAssessmentGrades } from "./assessments.mjs";
+import { decimalScore, extraScoreDecimals, hasScorePrecision, scorePrecisionError } from "./score-input.mjs";
 import { gradeHistory } from "./grade-history.mjs";
 import express from "express";
 import session from "express-session";
@@ -260,6 +261,8 @@ app.post("/api/action/:op", async (req, res, next) => {
       return res.status(404).json({ error: "操作不存在" });
     let params = req.body.params;
     const user = req.session.user;
+    if (req.params.op === "grade" && Number.isFinite(params?.score) && !hasScorePrecision(params.score))
+      return res.status(422).json({ error: scorePrecisionError });
     if (req.params.op === "exam-round") {
       if (user.role !== 0) return res.status(403).json({ error: "仅管理员可创建统一考核" });
       const { date, type } = params ?? {};
@@ -414,9 +417,8 @@ app.post("/api/csv/preview", async (req, res, next) => {
                       ? "重复学生"
                       : original !== null && !overwrite
                         ? "已有成绩，不能覆盖"
-                        : !/^\s*[+-]?(?:\d+(?:\.\d*)?|\.\d+)(?:[eE][+-]?\d+)?\s*$/.test(
-                              raw,
-                            ) ||
+                        : extraScoreDecimals.test(raw.trim()) ? scorePrecisionError
+                        : !decimalScore.test(raw.trim()) ||
                             !Number.isFinite(Number(raw)) ||
                             Number(raw) < 0 ||
                             Number(raw) > 100

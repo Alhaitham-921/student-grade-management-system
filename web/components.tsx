@@ -49,7 +49,7 @@ export function StudentDetail({
       <p>{className}</p>
       {student.grades.map((g) => (
         <p key={g.course}>
-          {g.course}：{g.score}
+          {g.course}：{Number(g.score.toFixed(2))}
         </p>
       ))}
       <p>
@@ -142,8 +142,8 @@ export function MyScores({
             {grades.map((g) => (
               <tr key={g.course}>
                 <td>{g.course}</td>
-                <td>{g.score ?? "—"}{g.score !== null && g.maximum !== undefined && ` / ${g.maximum}`}
-                  {g.components && <div><small>平时 {g.components.usual} · 期末 {g.components.final}</small></div>}</td>
+                <td>{g.score === null ? "—" : Number(g.score.toFixed(2))}{g.score !== null && g.maximum !== undefined && ` / ${g.maximum}`}
+                  {g.components && <div><small>平时 {Number(g.components.usual.toFixed(2))} · 期末 {Number(g.components.final.toFixed(2))}</small></div>}</td>
                 <td>
                   {g.status ? <span className="status missing">{g.status}</span> : <Status value={g.score} maximum={g.maximum} />}
                 </td>
