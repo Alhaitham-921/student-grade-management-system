@@ -44,7 +44,8 @@ try {
 } finally { Pop-Location }
 
 $csc = Join-Path $env:WINDIR 'Microsoft.NET/Framework64/v4.0.30319/csc.exe'
-& $csc /nologo /target:winexe /platform:x64 /codepage:65001 "/out:$bundle/学生成绩管理系统.exe" (Join-Path $root 'desktop/Launcher.cs')
+$icon = Join-Path $root 'desktop/学生成绩管理系统.ico'
+& $csc /nologo /target:winexe /platform:x64 /codepage:65001 "/win32icon:$icon" "/out:$bundle/学生成绩管理系统.exe" (Join-Path $root 'desktop/Launcher.cs')
 if ($LASTEXITCODE) { throw 'Windows 启动器编译失败。' }
 
 $psi = [Diagnostics.ProcessStartInfo]::new((Join-Path $app 'node.exe'), 'server.mjs')

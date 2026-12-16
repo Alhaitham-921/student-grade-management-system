@@ -3,6 +3,7 @@ using System.Diagnostics;
 using System.Drawing;
 using System.IO;
 using System.Net;
+using System.Security.Cryptography;
 using System.Text;
 using System.Threading;
 using System.Threading.Tasks;
@@ -13,6 +14,7 @@ internal sealed class Launcher : Form
     private readonly string package = AppDomain.CurrentDomain.BaseDirectory;
     private readonly string data = Path.Combine(
         Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "SGMS");
+    private readonly string normalWorkspace;
     private readonly Button normal = new Button { Text = "打开正式工作区", AutoSize = true };
     private readonly Button demo = new Button { Text = "一键配置并打开演示", AutoSize = true };
     private readonly Label status = new Label { AutoSize = true, MaximumSize = new Size(480, 0) };
@@ -24,25 +26,63 @@ internal sealed class Launcher : Form
     private bool busy;
 
     [STAThread]
-    private static void Main()
+    private static void Main(string[] args)
     {
+        const string title = "学生成绩管理系统";
+        string workspace = null;
+        if (args.Length != 0)
+        {
+            try
+            {
+                if (args.Length != 2 || args[0] != "--data-dir" || !Path.IsPathRooted(args[1]))
+                    throw new ArgumentException("用法：学生成绩管理系统.exe --data-dir \"数据目录绝对路径\"");
+                workspace = new DirectoryInfo(Path.GetFullPath(args[1])).FullName;
+                if (!Directory.Exists(workspace))
+                    throw new DirectoryNotFoundException("找不到数据目录：" + workspace);
+            }
+            catch (Exception error)
+            {
+                MessageBox.Show(error.Message, title, MessageBoxButtons.OK, MessageBoxIcon.Error);
+                return;
+            }
+        }
+        string instanceName = @"Local\SGMS-Desktop";
+        if (workspace != null)
+        {
+            using (var sha = SHA256.Create())
+                instanceName += "-" + BitConverter.ToString(sha.ComputeHash(
+                    Encoding.UTF8.GetBytes(workspace.TrimEnd('\\').ToUpperInvariant())));
+        }
         bool first;
-        using (var instance = new Mutex(true, @"Local\SGMS-Desktop", out first))
+        using (var reopen = new EventWaitHandle(false, EventResetMode.AutoReset, instanceName + "-Open"))
+        using (var instance = new Mutex(true, instanceName, out first))
         {
             if (!first)
             {
-                MessageBox.Show("请使用已打开的学生成绩管理系统启动器。", "学生成绩管理系统");
+                reopen.Set();
                 return;
             }
             Application.EnableVisualStyles();
             Application.SetCompatibleTextRenderingDefault(false);
-            Application.Run(new Launcher());
+            using (var launcher = new Launcher(workspace))
+            {
+                // Create the window handle on the UI thread before enabling cross-process activation.
+                var handle = launcher.Handle;
+                var wait = ThreadPool.RegisterWaitForSingleObject(reopen, (state, timedOut) => {
+                    try { launcher.BeginInvoke(new Action(launcher.ReopenWorkspace)); }
+                    catch (InvalidOperationException) { }
+                }, null, Timeout.Infinite, false);
+                try { Application.Run(launcher); }
+                finally { wait.Unregister(null); }
+            }
         }
     }
 
-    private Launcher()
+    private Launcher(string workspace)
     {
+        normalWorkspace = workspace;
         Text = "学生成绩管理系统";
+        Icon = Icon.ExtractAssociatedIcon(Application.ExecutablePath);
         Font = new Font("Microsoft YaHei UI", 10);
         StartPosition = FormStartPosition.CenterScreen;
         ClientSize = new Size(540, 270);
@@ -55,7 +95,9 @@ internal sealed class Launcher : Form
         buttons.Controls.AddRange(new Control[] { normal, demo });
         panel.Controls.AddRange(new Control[] {
             buttons,
-            new Label { AutoSize = true, Text = "管理员  admin / admin（正式工作区首次登录后须改密）" },
+            new Label { AutoSize = true, MaximumSize = new Size(480, 0), Text = workspace == null
+                ? "管理员  admin / admin（正式工作区首次登录后须改密）"
+                : "正式数据目录：" + workspace },
             new Label { AutoSize = true, Text = "演示教师  T2702 / Demo1234（数学）" },
             new Label { AutoSize = true, Text = "演示学生  26090101 / 26090101" },
             new Label { AutoSize = true, Text = "演示数据独立保存。使用网页时请保留此窗口。" },
@@ -70,6 +112,7 @@ internal sealed class Launcher : Form
 
     private string GetWorkspace(bool isDemo)
     {
+        if (!isDemo && normalWorkspace != null) return normalWorkspace;
         string workspace = Path.Combine(data, isDemo ? "demo" : "normal");
         if (isDemo && !Directory.Exists(workspace))
         {
@@ -86,6 +129,11 @@ internal sealed class Launcher : Form
         }
         Directory.CreateDirectory(workspace);
         return workspace;
+    }
+
+    private async void ReopenWorkspace()
+    {
+        if (!busy && !IsDisposed) await OpenWorkspace(false);
     }
 
     private static void CopyDirectory(string source, string destination)
