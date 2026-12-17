@@ -705,7 +705,7 @@ function App() {
           </div>
           {!user.mustChangePassword && <details className="header-notifications" open={notificationsOpen}
             onToggle={event => setNotificationsOpen(event.currentTarget.open)}>
-            <summary aria-label="通知"><svg viewBox="0 0 24 24" aria-hidden="true"><path d={icons["通知"]} /></svg>{pendingGroups + pendingReviews > 0 && <i aria-hidden="true" />}</summary>
+            <summary aria-label="通知"><svg viewBox="0 0 24 24" aria-hidden="true"><path d={icons["通知"]} /></svg>{(pendingGroups ?? 0) + (pendingReviews ?? 0) > 0 && <i aria-hidden="true" />}</summary>
             <div className="notification-panel">
               {reports?.error ? <p role="alert">通知读取失败，请刷新后重试。</p> : !reports?.reports
                 ? <p role="status">正在读取任务…</p> : <>
