@@ -293,7 +293,7 @@ export function AssessmentWorkspace({ data, user, revision, api, refresh, showRa
     {user.role !== 2 && module === "schedule" && <>
       <Setup data={data} user={user} categories={index.categories} busy={busy} error={error} change={change} />
       {exams.length > 0 && <div className="table"><table>
-        <thead><tr><th>日期</th><th>考试名称</th><th>分类</th><th>班级</th><th>状态</th></tr></thead>
+        <thead><tr><th>日期</th><th>考试名称</th><th>分类</th><th>班级</th><th className="score-status">状态</th></tr></thead>
         <tbody>{exams.map(item => <tr key={item.id}>
           <td><time dateTime={item.date}>{item.date}</time></td>
           <td><button className="link" onClick={() => { setSelection(item.id); setModule("progress"); }}>{item.title}</button></td>
@@ -305,7 +305,7 @@ export function AssessmentWorkspace({ data, user, revision, api, refresh, showRa
     {exam && reportData && <>
       {(module === "progress" || (user.role === 0 && module === "approval")) && <section className="panel">
         <h2>{module === "approval" ? "提交与发布" : "班级及科目登记进度"}</h2>
-        <div className="table"><table><thead><tr><th>考试时班级</th><th>科目</th><th>已登记 / 应考</th><th>状态</th></tr></thead><tbody>
+        <div className="table"><table><thead><tr><th>考试时班级</th><th>科目</th><th>已登记 / 应考</th><th className="score-status">状态</th></tr></thead><tbody>
           {groups.map(g => <tr key={g.classId + ":" + g.course}><td>{exam.classes.find(c => c.id === g.classId)?.name}</td>
             <td>{g.course}</td><td>{g.done} / {g.total}</td><td><span className={"status " + (exam.published || g.submitted ? "pass" : "missing")}>
               {exam.published ? "已发布" : g.submitted ? "已提交" : g.done === g.total ? "待提交" : "录入中"}</span>

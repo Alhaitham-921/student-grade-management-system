@@ -808,7 +808,7 @@ table tbody tr:last-child > td { border-bottom: 0; }
 .average-axis { display: flex; justify-content: space-between; margin: 0 3.3rem 5px calc(25% + 6px); color: var(--muted); font-size: 11px; }
 .system-grid { display: grid; grid-template-columns: minmax(0, 1.9fr) minmax(250px, 0.9fr); align-items: start; gap: 16px; }
 .system-grid .panel { margin: 0; }
-.system-side { display: grid; gap: 16px; align-content: start; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); }
+.system-side { display: grid; gap: 16px; align-content: start; grid-template-columns: minmax(0, 1fr); }
 .system-grid .danger { border-left: 3px solid #b65441; }
 .system-grid .danger button { margin: 0 6px 6px 0; }
 .accounts-heading { align-items: flex-end; gap: 8px 16px; }

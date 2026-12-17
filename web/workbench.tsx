@@ -93,7 +93,7 @@ export function DashboardHome({ data, user, api, revision, result, navigate }: {
     <section className="panel home-section">
       <h2>{user.role === 0 ? "近期考试登记进度" : "近期教学任务"}</h2>
       {latest.length ? <div className="table"><table>
-        <thead><tr><th>考试</th><th>日期</th><th>班级</th><th>科目</th><th>已登记 / 应登记</th><th>状态</th></tr></thead>
+        <thead><tr><th>考试</th><th>日期</th><th>班级</th><th>科目</th><th>已登记 / 应登记</th><th className="score-status">状态</th></tr></thead>
         <tbody>{visibleProgress.map(({ exam, group }) => <tr key={JSON.stringify([exam.id, group.classId, group.course])}>
           <td><button className="link" onClick={() => navigate(user.role === 0 ? "考试管理" : "成绩管理",
             { exam: exam.id, classId: group.classId, module: "progress" })}>{exam.title}</button></td><td>{exam.date}</td>
