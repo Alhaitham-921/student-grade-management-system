@@ -5,6 +5,7 @@ import { StudentAnalysis } from "./exam-radar";
 import { GradeEntry, RuleForm, gradeTargetCategory, gradeTargetLabel, type GradeInput, type GradeMode, type GradeTarget } from "./grade-entry";
 import { BookIcon, Status, MyScores, Pagination } from "./components";
 import { ClassRanking } from "./class-ranking";
+import { GradeRanking } from "./grade-ranking";
 import { ClassAnalysis, DashboardHome, ReviewQueue, useExamReports, type Destination } from "./workbench";
 import React, { useState, useEffect, useRef } from "react";
 import { createRoot } from "react-dom/client";
@@ -60,6 +61,7 @@ const gradeViews = {
   details: "成绩明细",
   statistics: "统计分析",
   ranking: "班级排名",
+  gradeRanking: "年级排名",
   published: "已发布考试",
   analysis: "成绩分析",
 };
@@ -641,7 +643,7 @@ function App() {
   const showGradeDetails = isGradePage && gradeView === "details";
   const stats = isGradePage && gradeView === "statistics";
   const viewOptions: GradeView[] = user.role === 2
-    ? ["details", "published", "ranking"]
+    ? ["details", "published", "ranking", "gradeRanking"]
     : user.role === 0 ? ["details", "statistics", "analysis"] : ["details", "statistics"];
   const studentTable = [
     "学生管理",
@@ -933,6 +935,8 @@ function App() {
                   />
                 ))}
               {isGradePage && gradeView === "ranking" && <ClassRanking data={data} username={user.username} revision={rev} api={api} />}
+              {isGradePage && user.role === 2 && gradeView === "gradeRanking" &&
+                <GradeRanking studentId={user.username} exams={data.queryExams ?? []} revision={rev} />}
               {isGradePage && gradeView === "analysis" && <ClassAnalysis data={data} user={user} revision={rev} api={api} refresh={refresh} />}
               {isGradePage && gradeView === "published" && <AssessmentWorkspace data={data} user={user} revision={rev}
                 api={api} refresh={refresh} showRadar={() => changePage("成绩分析")} />}

@@ -1,6 +1,7 @@
 import { useEffect, useState } from "react";
 import type { ExamProfile, Snapshot, User } from "./types";
 import { GradeTrend } from "./grade-trend";
+import { GradeRanking } from "./grade-ranking";
 
 const formatScore = (score: number) => Number(score.toFixed(2));
 
@@ -77,7 +78,7 @@ export function StudentAnalysis({ data, user, revision }: {
   const comparison = compare && earlier ? earlier : undefined;
   return <div className="student-analysis">
     <div className="grade-tabs analysis-tabs" role="group" aria-label="个人成绩分析视图">
-      {[["history", "历史成绩"], ["trend", "个人成绩趋势"], ["radar", "考核雷达图"]].map(([value, label]) =>
+      {[["history", "历史成绩"], ["trend", "个人成绩趋势"], ["radar", "考核雷达图"], ["ranking", "年级排名"]].map(([value, label]) =>
         <button key={value} type="button" aria-pressed={view === value} onClick={() => setView(value)}>{label}</button>)}
     </div>
     {user.role !== 2 && <div className="filters analysis-student">
@@ -118,6 +119,8 @@ export function StudentAnalysis({ data, user, revision }: {
       </section>}
     {view === "trend" && <GradeTrend key={id} data={data} user={user} revision={revision} profiles={rounds}
       onExamSelect={value => { setSelection(value); setView("radar"); }} />}
+    {view === "ranking" && id && <GradeRanking key={id} studentId={id} revision={revision}
+      exams={rounds.filter(item => item.published).map(item => ({ id: String(item.id), title: item.type, date: item.date }))} />}
     {view === "history" && <section className="panel analysis-history">
       <h2>历史考试成绩</h2>
       <ol>{rounds.map(exam => <li key={exam.id} className={exam.id === round.id ? "selected" : undefined}>

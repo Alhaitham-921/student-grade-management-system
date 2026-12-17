@@ -18,6 +18,7 @@ export interface ExamProfile {
   type: string;
   scores: Record<string, number | null>;
   legacy?: boolean;
+  published?: boolean;
   category?: string;
   term?: string;
   statuses?: Record<string, string>;

@@ -1,5 +1,6 @@
 import { useEffect, useState } from "react";
 import { assessmentValue, type ScopedGrades } from "./assessment-types";
+import { Pagination } from "./components";
 import { gradeTargetLabel } from "./grade-entry";
 import type { Result, Snapshot } from "./types";
 
@@ -8,6 +9,7 @@ export function ClassRanking({ data, username, revision, api }: {
 }) {
   const [course, setCourse] = useState("");
   const [exam, setExam] = useState("");
+  const [index, setIndex] = useState(1);
   const [report, setReport] = useState<{ key: string; data?: ScopedGrades; error?: string }>();
   const record = data.classes[0];
   const available = [
@@ -37,6 +39,8 @@ export function ClassRanking({ data, username, revision, api }: {
     if (member.score !== sorted[index - 1]?.score) rank = index + 1;
     return { ...member, rank: member.rank ?? (member.score < 0 ? null : rank) };
   });
+  const pages = Math.max(1, Math.ceil(rows.length / 10));
+  const page = Math.min(index, pages);
   const ownRank = rows.find((member) => member.id === username)?.rank;
   const ranked = current?.data?.rankedCount ?? rows.filter(member => member.rank !== null).length;
 
@@ -47,13 +51,14 @@ export function ClassRanking({ data, username, revision, api }: {
           <select aria-label="科目" value={course} onChange={event => {
             setCourse(event.target.value);
             setExam("");
+            setIndex(1);
           }}>
             <option value="">请选择科目</option>
             {courses.map(item => <option key={item}>{item}</option>)}
           </select>
         </label>
         <label className="exam-select">考试场次
-          <select aria-label="考试场次" disabled={!course} value={selected?.id ?? ""} onChange={event => setExam(event.target.value)}>
+          <select aria-label="考试场次" disabled={!course} value={selected?.id ?? ""} onChange={event => { setExam(event.target.value); setIndex(1); }}>
             <option value="">{course ? "请选择考试" : "请先选择科目"}</option>
             {exams.map(item => <option key={item.id} value={item.id}>{gradeTargetLabel(item)}</option>)}
           </select>
@@ -70,7 +75,7 @@ export function ClassRanking({ data, username, revision, api }: {
           <table>
             <thead><tr><th>名次</th><th>姓名</th><th>成绩</th></tr></thead>
             <tbody>
-              {rows.map(member => (
+              {rows.slice((page - 1) * 10, page * 10).map(member => (
                 <tr key={member.id} className={member.id === username ? "own-rank" : undefined}>
                   <td>{member.rank ?? "—"}</td>
                   <td>{member.name}{member.id === username && "（我）"}</td>
@@ -79,6 +84,7 @@ export function ClassRanking({ data, username, revision, api }: {
               ))}
             </tbody>
           </table>
+          <Pagination label="班级排名分页" page={page} pageCount={pages} onPageChange={setIndex} />
         </section>
       </>}
     </>

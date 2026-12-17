@@ -109,6 +109,11 @@ function canWriteMember(member, user, visible) {
   return user.role === 1 && canSeeMember(member, user, visible) &&
     Object.hasOwn(member.teachers, user.course) && member.teachers[user.course].includes(user.username);
 }
+function gradeOf(className) {
+  return className?.normalize("NFKC").trim().match(
+    /^(?:[一二三四五六七八九十\d]+年级|[初高大][一二三四1234]|(?:20)?\d{2}级)/u,
+  )?.[0];
+}
 function visibleExam(exam, user, visible) {
   if (user.role === 0) return true;
   if (user.role === 2 && !exam.published) return false;
@@ -220,7 +225,7 @@ export function assessmentProfiles(state, student, user) {
     if (!member || member.archived || (user.role === 2 && !e.published)) return [];
     const values = Object.fromEntries(memberCourses(member).map(course => [course, user.role === 1 && !e.published && !member.teachers[course].includes(user.username)
       ? null : valueAt(e, student.id, course)]));
-    return [{ id: e.id, date: e.date, type: e.title, category: e.category, term: e.term,
+    return [{ id: e.id, date: e.date, type: e.title, category: e.category, term: e.term, published: e.published,
       scores: Object.fromEntries(Object.entries(values).map(([c, v]) => [c, typeof v === "number" ? v : null])),
       maximums: Object.fromEntries(memberCourses(member).map(c => [c, ruleAt(e, c).maximum])),
       components: Object.fromEntries(memberCourses(member).flatMap(c => {
@@ -341,6 +346,37 @@ export function mountAssessments(app, { rpc, readCommittedAudit, parseCSV }) {
       revision: ctx.snapshot.revision,
       data: exam.corrections.get(key(member.id, ctx.user.course)) ?? [],
     });
+  }));
+  app.get("/api/assessments/grade-ranking", endpoint(async (req, res) => {
+    const ctx = await context(req);
+    const exam = examFor(ctx, req.query.id);
+    const student = exam.members.get(req.query.student);
+    if (!exam.published || !student || student.archived || !ctx.visible.has(student.id))
+      problem("仅可查看已发布考试中授权学生的年级排名", 403);
+    const classNames = new Map(exam.classes.map(c => [c.id, c.name]));
+    const grade = gradeOf(classNames.get(student.classId));
+    if (!grade) problem("考试时的班级名称缺少年级标识，无法计算年级排名。");
+    const courses = memberCourses(student).sort();
+    const sameCourses = key(...courses);
+    const maximum = courses.reduce((sum, course) => sum + ruleAt(exam, course).maximum, 0);
+    const ranked = [...exam.members.values()].flatMap(member => {
+      if (member.archived || gradeOf(classNames.get(member.classId)) !== grade ||
+          key(...memberCourses(member).sort()) !== sameCourses) return [];
+      const scores = courses.map(course => valueAt(exam, member.id, course));
+      if (!scores.length || scores.some(score => typeof score !== "number")) return [];
+      const total = scores.reduce((sum, score) => sum + Math.round(score * 100), 0);
+      return [{ member, total }];
+    }).sort((a, b) => b.total - a.total || a.member.id.localeCompare(b.member.id));
+    let rank = 0;
+    const rows = ranked.map(({ member, total }, index) => {
+      if (total !== ranked[index - 1]?.total) rank = index + 1;
+      const own = member.id === student.id;
+      return {
+        name: ctx.user.role === 0 || ctx.visible.has(member.id) ? member.name : "匿名学生",
+        className: classNames.get(member.classId), own, rank, total: total / 100,
+      };
+    });
+    res.json({ revision: ctx.snapshot.revision, data: { grade, courses, maximum, rows } });
   }));
   app.get("/api/assessments/detail", endpoint(async (req, res) => {
     const ctx = await context(req), exam = examFor(ctx, req.query.id);
