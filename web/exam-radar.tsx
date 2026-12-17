@@ -46,10 +46,11 @@ function RadarPlot({ entries, comparison }: { entries: [string, number | null][]
   </svg>;
 }
 
-export function StudentAnalysis({ data, user, revision }: {
-  data: Snapshot; user: User; revision: number;
+export function StudentAnalysis({ data, user, revision, rankingOnly = false }: {
+  data: Snapshot; user: User; revision: number; rankingOnly?: boolean;
 }) {
-  const [view, setView] = useState("history");
+  const [selectedView, setView] = useState("history");
+  const view = rankingOnly ? "ranking" : selectedView;
   const [student, setStudent] = useState("");
   const [selection, setSelection] = useState("");
   const [compare, setCompare] = useState(false);
@@ -77,10 +78,10 @@ export function StudentAnalysis({ data, user, revision }: {
     r.category === round.category && r.term === round.term && entries.some(([course]) => typeof r.scores[course] === "number")) : undefined;
   const comparison = compare && earlier ? earlier : undefined;
   return <div className="student-analysis">
-    <div className="grade-tabs analysis-tabs" role="group" aria-label="个人成绩分析视图">
+    {!rankingOnly && <div className="grade-tabs analysis-tabs" role="group" aria-label="个人成绩分析视图">
       {[["history", "历史成绩"], ["trend", "个人成绩趋势"], ["radar", "考核雷达图"], ["ranking", "年级排名"]].map(([value, label]) =>
         <button key={value} type="button" aria-pressed={view === value} onClick={() => setView(value)}>{label}</button>)}
-    </div>
+    </div>}
     {user.role !== 2 && <div className="filters analysis-student">
       <label>考生<select aria-label="查看学生" value={id ?? ""} onChange={e => { setStudent(e.target.value); setSelection(""); setCompare(false); }}>
         {data.students.map(s => <option key={s.id} value={s.id}>{s.name} · {s.id}</option>)}

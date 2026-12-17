@@ -140,7 +140,7 @@ function App() {
   const gradePage = user?.role === 0 ? "成绩查询" : user?.role === 1 ? "成绩管理" : "我的成绩";
   const [authorizedExamId, setAuthorizedExamId] = useState("");
   const [destination, setDestination] = useState<Destination>({});
-  const [analysisScope, setAnalysisScope] = useState("class");
+  const [analysisScope, setAnalysisScope] = useState<"class" | "student" | "ranking">("class");
   const [batchOpen, setBatchOpen] = useState(false);
   const [notificationsOpen, setNotificationsOpen] = useState(false);
   const [refreshCount, setRefreshCount] = useState(0);
@@ -796,10 +796,11 @@ function App() {
             {user.role === 1 && <div className="grade-tabs analysis-tabs" role="group" aria-label="分析范围">
               <button type="button" aria-pressed={analysisScope === "class"} onClick={() => setAnalysisScope("class")}>班级</button>
               <button type="button" aria-pressed={analysisScope === "student"} onClick={() => setAnalysisScope("student")}>学生</button>
+              <button type="button" aria-pressed={analysisScope === "ranking"} onClick={() => setAnalysisScope("ranking")}>年级排名</button>
             </div>}
             {user.role === 1 && analysisScope === "class" ? <ClassAnalysis data={data} user={user} revision={rev} api={api} refresh={refresh}
               onExamSelect={(exam, classId) => changePage("授权学生", { exam, classId })} />
-              : <StudentAnalysis data={data} user={user} revision={rev} />}
+              : <StudentAnalysis data={data} user={user} revision={rev} rankingOnly={user.role === 1 && analysisScope === "ranking"} />}
           </>}
           {page === "成绩复核" && <>
             {user.role === 2 && <p>在已发布考试的科目明细中提交申请。 <button className="link"

@@ -372,7 +372,7 @@ export function mountAssessments(app, { rpc, readCommittedAudit, parseCSV }) {
       if (total !== ranked[index - 1]?.total) rank = index + 1;
       const own = member.id === student.id;
       return {
-        name: ctx.user.role === 0 || ctx.visible.has(member.id) ? member.name : "匿名学生",
+        name: member.name,
         className: classNames.get(member.classId), own, rank, total: total / 100,
       };
     });
