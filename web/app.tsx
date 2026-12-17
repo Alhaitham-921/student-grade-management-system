@@ -3,7 +3,7 @@ import { Navigation, homePages, roleNavigation } from "./navigation";
 import { AssessmentWorkspace, BatchForm } from "./assessment-workspace";
 import { StudentAnalysis } from "./exam-radar";
 import { GradeEntry, RuleForm, gradeTargetCategory, gradeTargetLabel, type GradeInput, type GradeTarget } from "./grade-entry";
-import { BookIcon, Status, MyScores } from "./components";
+import { BookIcon, Status, MyScores, Pagination } from "./components";
 import { ClassRanking } from "./class-ranking";
 import { ClassAnalysis, DashboardHome, ReviewQueue, useExamReports, type Destination } from "./workbench";
 import React, { useState, useEffect, useRef } from "react";
@@ -65,31 +65,6 @@ const gradeViews = {
 };
 type GradeView = keyof typeof gradeViews;
 const independentGrades: GradeTarget = { id: "0", title: "日常成绩 / 独立考试" };
-
-function Pagination({ label, page, pageCount, onPageChange, summary }: {
-  label: string;
-  page: number;
-  pageCount: number;
-  onPageChange: (page: number) => void;
-  summary?: string;
-}) {
-  return <div className="pagination" role="group" aria-label={label}>
-    <span role="status">第 {page} / {pageCount} 页{summary ? " · " + summary : ""}</span>
-    <span className="pagination-controls">
-      <button type="button" className="secondary" disabled={page === 1}
-        onClick={() => onPageChange(page - 1)}>上一页</button>
-      <label>跳至
-        <select aria-label="跳至页码" value={page} disabled={pageCount === 1}
-          onChange={event => onPageChange(Number(event.target.value))}>
-          {Array.from({ length: pageCount }, (_, index) => index + 1).map(number =>
-            <option key={number} value={number}>第 {number} 页</option>)}
-        </select>
-      </label>
-      <button type="button" className="secondary" disabled={page === pageCount}
-        onClick={() => onPageChange(page + 1)}>下一页</button>
-    </span>
-  </div>;
-}
 
 function UserAccounts({ users }: { users: User[] }) {
   const [role, setRole] = useState("");

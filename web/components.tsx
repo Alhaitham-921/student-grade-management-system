@@ -163,3 +163,28 @@ export function MyScores({
     </>
   );
 }
+
+export function Pagination({ label, page, pageCount, onPageChange, summary }: {
+  label: string;
+  page: number;
+  pageCount: number;
+  onPageChange: (page: number) => void;
+  summary?: string;
+}) {
+  return <div className="pagination" role="group" aria-label={label}>
+    <span role="status">第 {page} / {pageCount} 页{summary ? " · " + summary : ""}</span>
+    <span className="pagination-controls">
+      <button type="button" className="secondary" disabled={page === 1}
+        onClick={() => onPageChange(page - 1)}>上一页</button>
+      <label>跳至
+        <select aria-label="跳至页码" value={page} disabled={pageCount === 1}
+          onChange={event => onPageChange(Number(event.target.value))}>
+          {Array.from({ length: pageCount }, (_, index) => index + 1).map(number =>
+            <option key={number} value={number}>第 {number} 页</option>)}
+        </select>
+      </label>
+      <button type="button" className="secondary" disabled={page === pageCount}
+        onClick={() => onPageChange(page + 1)}>下一页</button>
+    </span>
+  </div>;
+}

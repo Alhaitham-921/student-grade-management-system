@@ -1,4 +1,5 @@
 import { useEffect, useState } from "react";
+import { Pagination } from "./components";
 import { AssessmentWorkspace, ReviewForm, type Api } from "./assessment-workspace";
 import { assessmentValue, type Assessment, type AssessmentDetail, type AssessmentIndex, type ScopedGrades } from "./assessment-types";
 import { CourseAverages, Metrics, ScoreDistribution } from "./dashboard";
@@ -40,6 +41,7 @@ export function useExamReports(api: Api, revision: number, username: string, ena
 export function DashboardHome({ data, user, api, revision, result, navigate }: {
   data: Snapshot; user: User; api: Api; revision: number; result: ReturnType<typeof useExamReports>; navigate: Navigate;
 }) {
+  const [progressPage, setProgressPage] = useState(1);
   const reports = result?.reports ?? [];
   const groups = reports.flatMap(report => report.detail.groups.map(group => ({ ...report, group })));
   const open = groups.filter(({ exam, group }) => !exam.published && !group.submitted);
@@ -63,6 +65,11 @@ export function DashboardHome({ data, user, api, revision, result, navigate }: {
     ];
   if (user.role === 2) return <StudentHome api={api} data={data} user={user} revision={revision} result={result} navigate={navigate} />;
   const latest = reports.slice(0, 5).flatMap(report => report.detail.groups.map(group => ({ ...report, group })));
+  const progressPageSize = 8;
+  const progressPages = Math.max(1, Math.ceil(latest.length / progressPageSize));
+  const currentPage = Math.min(progressPage, progressPages);
+  const firstRow = (currentPage - 1) * progressPageSize;
+  const visibleProgress = user.role === 0 ? latest.slice(firstRow, firstRow + progressPageSize) : latest;
   return <>
     <Metrics items={user.role === 0 ? [
       { label: "学生", value: data.students.length },
@@ -87,7 +94,7 @@ export function DashboardHome({ data, user, api, revision, result, navigate }: {
       <h2>{user.role === 0 ? "近期考试登记进度" : "近期教学任务"}</h2>
       {latest.length ? <div className="table"><table>
         <thead><tr><th>考试</th><th>日期</th><th>班级</th><th>科目</th><th>已登记 / 应登记</th><th>状态</th></tr></thead>
-        <tbody>{latest.map(({ exam, group }) => <tr key={JSON.stringify([exam.id, group.classId, group.course])}>
+        <tbody>{visibleProgress.map(({ exam, group }) => <tr key={JSON.stringify([exam.id, group.classId, group.course])}>
           <td><button className="link" onClick={() => navigate(user.role === 0 ? "考试管理" : "成绩管理",
             { exam: exam.id, classId: group.classId, module: "progress" })}>{exam.title}</button></td><td>{exam.date}</td>
           <td>{exam.classes.find(record => record.id === group.classId)?.name}</td><td>{group.course}</td>
@@ -95,6 +102,9 @@ export function DashboardHome({ data, user, api, revision, result, navigate }: {
           <td><span className={"status " + (exam.published || group.submitted ? "pass" : "missing")}>{exam.published ? "已发布" : group.submitted ? "已提交" : "录入中"}</span></td>
         </tr>)}</tbody>
       </table></div> : result?.reports && <p>暂无考试登记任务。</p>}
+      {user.role === 0 && progressPages > 1 && <Pagination label="近期考试登记进度分页"
+        page={currentPage} pageCount={progressPages} onPageChange={setProgressPage}
+        summary={`显示 ${firstRow + 1}–${Math.min(firstRow + progressPageSize, latest.length)} 项，共 ${latest.length} 项`} />}
     </section>
     {user.role === 0 && <>
       <div className="home-charts">
