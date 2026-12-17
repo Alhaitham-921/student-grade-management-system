@@ -720,7 +720,7 @@ function App() {
           </button>
         </header>
         <main>
-          <div className="title">
+          <div className={page === "班级管理" ? "title class-page-title" : "title"}>
             <div>
               <h1>{page}</h1>
               <p>{pageDescriptions[page]}</p>
@@ -853,7 +853,7 @@ function App() {
             </section>
           )}
           {page === "班级管理" && (
-            <section className="table">
+            <section className="table class-roster">
               <div className="table-heading"><h2>班级名册</h2><small>{data.classes.filter(c => !c.inactive).length} 个启用班级</small></div>
               <table>
                 <thead>

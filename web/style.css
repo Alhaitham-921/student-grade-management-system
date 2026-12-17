@@ -933,3 +933,22 @@ form label { margin-bottom: 14px; gap: 6px; }
 
 .pagination-controls { flex-wrap: wrap; }
 .pagination-controls label { display: inline-flex; gap: 6px; align-items: center; }
+
+.class-page-title, .class-roster .table-heading {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto minmax(0, 1fr);
+  align-items: center;
+}
+.class-page-title > :first-child, .class-roster .table-heading h2 {
+  grid-column: 2;
+  text-align: center;
+}
+.class-page-title > .actions, .class-roster .table-heading small { justify-self: end; }
+.class-roster :is(th, td) { text-align: center; vertical-align: middle; }
+.class-roster .class-actions { justify-content: center; align-items: center; }
+@media (max-width: 760px) {
+  .class-page-title, .class-roster .table-heading { grid-template-columns: minmax(0, 1fr); }
+  .class-page-title > :first-child, .class-roster .table-heading h2 { grid-column: 1; }
+  .class-page-title > .actions, .class-roster .table-heading small { justify-self: center; }
+  .class-page-title > .actions { justify-content: center; }
+}
