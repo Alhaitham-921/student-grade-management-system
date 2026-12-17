@@ -90,113 +90,175 @@ const exams = [
   { date: "2026-12-18", title: "九年级期末考试", category: "期末考" },
 ];
 
+const extend = process.argv.includes("--extend");
+assert(!extend || portable, "追加考试只支持便携演示模式");
 const admin = new Client();
 const session = await admin.request("session");
 assert.equal(session.testMode, true, "请使用全新独立演示服务");
 assert.equal(session.portableDemo, portable, "演示服务模式不匹配");
 assert.equal((await admin.login("admin", "admin")).mustChangePassword, !portable);
 if (!portable) await admin.action("password", { oldPassword: "admin", password: adminPassword });
-const initial = await admin.request("snapshot");
-assert.equal(initial.users.length, 1);
-assert.equal(initial.classes.length, 0);
-assert.equal(initial.students.length, 0);
 
-for (const teacher of teachersByCourse.flat()) await admin.action("teacher", { ...teacher, password: teacherPassword });
-for (const group of classes) await admin.action("class", { id: -1, name: group.name });
-const registeredClasses = (await admin.request("snapshot")).classes;
-for (const group of classes) {
-  group.id = registeredClasses.find(c => c.name === group.name).id;
-  for (const student of group.students) {
-    await admin.action("student", { ...student, classId: group.id, teachers: group.teachers.map(t => t.id) });
+if (!extend) await loadBaseDemo();
+if (portable) await loadAdditionalExams();
+
+async function loadBaseDemo() {
+  const initial = await admin.request("snapshot");
+  assert.equal(initial.users.length, 1);
+  assert.equal(initial.classes.length, 0);
+  assert.equal(initial.students.length, 0);
+
+  for (const teacher of teachersByCourse.flat()) await admin.action("teacher", { ...teacher, password: teacherPassword });
+  for (const group of classes) await admin.action("class", { id: -1, name: group.name });
+  const registeredClasses = (await admin.request("snapshot")).classes;
+  for (const group of classes) {
+    group.id = registeredClasses.find(c => c.name === group.name).id;
+    for (const student of group.students) {
+      await admin.action("student", { ...student, classId: group.id, teachers: group.teachers.map(t => t.id) });
+    }
+    console.log(group.name + "：" + group.students.length + " 人，已分配九科教师");
   }
-  console.log(group.name + "：" + group.students.length + " 人，已分配九科教师");
-}
-const snapshot = await admin.request("snapshot");
-const studentCount = classes.reduce((total, group) => total + group.students.length, 0);
-assert.equal(snapshot.students.length, studentCount);
-assert.equal(snapshot.users.length, 1 + studentCount + teachersByCourse.flat().length);
-assert.equal(snapshot.classes.length, classes.length);
-assert(snapshot.students.every(s => s.teachers.length === 9));
+  const snapshot = await admin.request("snapshot");
+  const studentCount = classes.reduce((total, group) => total + group.students.length, 0);
+  assert.equal(snapshot.students.length, studentCount);
+  assert.equal(snapshot.users.length, 1 + studentCount + teachersByCourse.flat().length);
+  assert.equal(snapshot.classes.length, classes.length);
+  assert(snapshot.students.every(s => s.teachers.length === 9));
 
-const clients = new Map();
-for (const teacher of teachersByCourse.flat()) {
-  const client = new Client();
-  assert.equal((await client.login(teacher.id, teacherPassword)).course, teacher.course);
-  clients.set(teacher.id, client);
-}
-for (const exam of exams) {
-  await admin.change("create", { ...exam, term });
-  exam.id = (await admin.request("assessments")).exams.find(e => e.title === exam.title).id;
+  const clients = new Map();
+  for (const teacher of teachersByCourse.flat()) {
+    const client = new Client();
+    assert.equal((await client.login(teacher.id, teacherPassword)).course, teacher.course);
+    clients.set(teacher.id, client);
+  }
+  for (const exam of exams) {
+    await admin.change("create", { ...exam, term });
+    exam.id = (await admin.request("assessments")).exams.find(e => e.title === exam.title).id;
+  }
+
+
+  for (let round = 0; round < 4; round++) {
+    const exam = exams[round];
+    for (const [groupIndex, group] of classes.entries()) {
+      for (const [subject, teacher] of group.teachers.entries()) {
+        const client = clients.get(teacher.id);
+        const values = group.students.map((_, student) => score(groupIndex, student, subject, round));
+        await importGrades(client, group, subject, values, exam);
+        await client.change("submit", { id: exam.id, classId: group.id });
+        if (round === 3) await importGrades(client, group, subject,
+          values.map(v => typeof v === "number" ? v : null));
+      }
+    }
+    await admin.change("publish", { id: exam.id });
+    const { groups } = await admin.request("assessments/detail?id=" + exam.id);
+    assert.equal(groups.length, classes.length * subjects.length);
+    assert.equal(groups.reduce((sum, group) => sum + group.done, 0), studentCount * subjects.length);
+    assert(groups.every(group => group.submitted && group.done === group.total));
+    console.log(exam.title + "：" + studentCount * subjects.length + " 条成绩和考试状态，已发布");
+  }
+
+  const draft = exams[4];
+  const first = classes[0];
+  for (const subject of [0, 1]) {
+    const group = subject === 0 ? first : classes[1];
+    const client = clients.get(group.teachers[subject].id);
+    const values = group.students.map((_, student) => score(0, student, subject, 2));
+    await importGrades(client, group, subject, values, draft);
+    await client.change("submit", { id: draft.id, classId: group.id });
+  }
+  console.log("期末考试草稿：已有两个班级科目提交，等待其余科目");
+
+  const mathSubject = 1;
+  const mathGroup = classes[0];
+  const mathClient = clients.get(mathGroup.teachers[mathSubject].id);
+  await mathClient.change("category", { name: "专题训练" });
+  await mathClient.change("create", { title: "二次函数应用专题小测", date: "2026-12-03",
+    category: "专题训练", term, classIds: [mathGroup.id] });
+  const topic = (await mathClient.request("assessments")).exams.find(exam => exam.title === "二次函数应用专题小测");
+  await importGrades(mathClient, mathGroup, mathSubject,
+    mathGroup.students.map((_, i) => score(0, i, mathSubject, 3)), topic);
+  await mathClient.change("submit", { id: topic.id, classId: mathGroup.id });
+  await admin.change("publish", { id: topic.id });
+
+  const samples = classes.map((group, index) => group.students[index === 2 ? 3 : 0]);
+  for (const student of samples) {
+    const client = new Client();
+    assert.equal((await client.login(student.id, student.id)).role, 2);
+    const rounds = (await client.request("assessments")).exams;
+    assert.equal(rounds.filter(exam => exam.published).length, student === samples[0] ? 5 : 4);
+    assert(!rounds.some(exam => exam.id === draft.id));
+    const radar = await client.request("exam-radar?id=" + student.id);
+    assert.equal(Object.keys(radar.find(exam => exam.id === exams[1].id).scores).length, 9);
+    if (student === samples[0])
+      await client.change("request", { id: exams[3].id, student: student.id, course: "数学", reason: "请核对第 21 题的步骤分。" });
+  }
+  console.log("账号已核对：" + samples.map(s => s.id + " " + s.name).join("，"));
+  console.log("教师示例：" + [classes[0].teachers[1], classes[2].teachers[2], classes.at(-1).teachers[3]]
+    .map(t => t.id + " " + t.course + " " + t.name).join("，"));
 }
 
-const header = "学号,姓名,科目,成绩\r\n";
 async function importGrades(client, group, subject, values, exam) {
   const lines = group.students.flatMap((student, i) => values[i] === null ? [] :
     [[student.id, student.name, subjects[subject][0], values[i]].join(",")]);
   const route = exam ? "assessments/" : "csv/";
   const { token, rows, errors } = await client.request(route + "preview", {
-    text: header + lines.join("\r\n"), classId: group.id, ...(exam && { id: exam.id }),
+    text: "学号,姓名,科目,成绩\r\n" + lines.join("\r\n"), classId: group.id, ...(exam && { id: exam.id }),
   });
   assert.equal(rows.length, lines.length);
   assert(!errors?.length && !rows.some(r => r.error), JSON.stringify(errors ?? rows.filter(r => r.error)));
   await client.request(route + "commit", { token });
 }
 
-for (let round = 0; round < 4; round++) {
-  const exam = exams[round];
-  for (const [groupIndex, group] of classes.entries()) {
-    for (const [subject, teacher] of group.teachers.entries()) {
-      const client = clients.get(teacher.id);
-      const values = group.students.map((_, student) => score(groupIndex, student, subject, round));
-      await importGrades(client, group, subject, values, exam);
-      await client.change("submit", { id: exam.id, classId: group.id });
-      if (round === 3) await importGrades(client, group, subject,
-        values.map(v => typeof v === "number" ? v : null));
-    }
+async function loadAdditionalExams() {
+  const snapshot = await admin.request("snapshot");
+  for (const group of classes) {
+    group.id = snapshot.classes.find(c => c.name === group.name)?.id;
+    assert(group.id !== undefined && group.students.every(s => snapshot.students.some(row => row.id === s.id && row.classId === group.id)),
+      "请先载入九年级便携演示数据");
+    assert(group.teachers.every(t => snapshot.users.some(u => u.username === t.id && u.course === t.course)),
+      "演示教师与科目不匹配");
   }
-  await admin.change("publish", { id: exam.id });
-  const { groups } = await admin.request("assessments/detail?id=" + exam.id);
-  assert.equal(groups.length, classes.length * subjects.length);
-  assert.equal(groups.reduce((sum, group) => sum + group.done, 0), studentCount * subjects.length);
-  assert(groups.every(group => group.submitted && group.done === group.total));
-  console.log(exam.title + "：" + studentCount * subjects.length + " 条成绩和考试状态，已发布");
-}
 
-const draft = exams[4];
-const first = classes[0];
-for (const subject of [0, 1]) {
-  const group = subject === 0 ? first : classes[1];
-  const client = clients.get(group.teachers[subject].id);
-  const values = group.students.map((_, student) => score(0, student, subject, 2));
-  await importGrades(client, group, subject, values, draft);
-  await client.change("submit", { id: draft.id, classId: group.id });
+  const additional = [
+    { date: "2026-12-23", title: "期末冲刺 · 数学综合卷", subject: 1, counts: [8, 5, 10], submitted: [2] },
+    { date: "2026-12-22", title: "期末冲刺 · 英语阅读", subject: 2, counts: [10, 7, 3], submitted: [0] },
+    { date: "2026-12-21", title: "物理专题 · 电路分析", subject: 3, counts: [6, 10, 4], submitted: [1] },
+    { date: "2026-12-15", title: "十二月学情检测 · 数学", subject: 1, published: true },
+    { date: "2026-12-10", title: "英语专题 · 完形填空", subject: 2, published: true },
+    { date: "2026-12-08", title: "物理专题 · 电功率", subject: 3, published: true },
+    { date: "2026-12-04", title: "代数专题 · 一元二次方程", subject: 1, published: true },
+    { date: "2026-11-20", title: "几何专题 · 相似三角形", subject: 1, published: true },
+  ];
+  const scoreOffsets = [5, 2, 4, 6, 3, 4, 2, 0];
+  for (const [index, item] of additional.entries()) {
+    const { title, date, subject, counts, submitted, published } = item;
+    const teacher = classes[0].teachers[subject];
+    const client = new Client();
+    await client.login(teacher.id, teacherPassword);
+    const existing = (await client.request("assessments")).exams.find(exam => exam.title === title && exam.date === date);
+    let exam = existing;
+    if (!exam) {
+      await client.change("create", { title, date, category: "周测", term, classIds: classes.map(group => group.id) });
+      exam = (await client.request("assessments")).exams.find(exam => exam.title === title && exam.date === date);
+    }
+    if (!exam.published) {
+      const detail = await client.request("assessments/detail?id=" + exam.id);
+      for (const [i, group] of classes.entries()) {
+        const progress = detail.groups.find(row => row.classId === group.id);
+        assert(progress, "找不到演示班级的登记进度");
+        if (progress.submitted) continue;
+        const count = counts?.[i] ?? group.students.length;
+        const values = group.students.map((_, j) => j >= count ? null :
+          Math.min(100, Math.max(0, (Number(score(i, j, subject, index % 3)) || 60) + scoreOffsets[index])));
+        if (progress.done === 0) await importGrades(client, group, subject, values, exam);
+        else assert.equal(progress.done, count, "已有登记数量与演示样例不符");
+        if (published || submitted.includes(i)) await client.change("submit", { id: exam.id, classId: group.id });
+      }
+      if (published) await admin.change("publish", { id: exam.id });
+    }
+    const detail = await admin.request("assessments/detail?id=" + exam.id);
+    assert.deepEqual(classes.map(group => detail.groups.find(row => row.classId === group.id).done),
+      counts ?? classes.map(group => group.students.length));
+    console.log(title + " · " + detail.groups.map(group => group.done + "/" + group.total).join("、"));
+  }
 }
-console.log("期末考试草稿：已有两个班级科目提交，等待其余科目");
-
-const mathSubject = 1;
-const mathGroup = classes[0];
-const mathClient = clients.get(mathGroup.teachers[mathSubject].id);
-await mathClient.change("category", { name: "专题训练" });
-await mathClient.change("create", { title: "二次函数应用专题小测", date: "2026-12-03",
-  category: "专题训练", term, classIds: [mathGroup.id] });
-const topic = (await mathClient.request("assessments")).exams.find(exam => exam.title === "二次函数应用专题小测");
-await importGrades(mathClient, mathGroup, mathSubject,
-  mathGroup.students.map((_, i) => score(0, i, mathSubject, 3)), topic);
-await mathClient.change("submit", { id: topic.id, classId: mathGroup.id });
-await admin.change("publish", { id: topic.id });
-
-const samples = classes.map((group, index) => group.students[index === 2 ? 3 : 0]);
-for (const student of samples) {
-  const client = new Client();
-  assert.equal((await client.login(student.id, student.id)).role, 2);
-  const rounds = (await client.request("assessments")).exams;
-  assert.equal(rounds.filter(exam => exam.published).length, student === samples[0] ? 5 : 4);
-  assert(!rounds.some(exam => exam.id === draft.id));
-  const radar = await client.request("exam-radar?id=" + student.id);
-  assert.equal(Object.keys(radar.find(exam => exam.id === exams[1].id).scores).length, 9);
-  if (student === samples[0])
-    await client.change("request", { id: exams[3].id, student: student.id, course: "数学", reason: "请核对第 21 题的步骤分。" });
-}
-console.log("账号已核对：" + samples.map(s => s.id + " " + s.name).join("，"));
-console.log("教师示例：" + [classes[0].teachers[1], classes[2].teachers[2], classes.at(-1).teachers[3]]
-  .map(t => t.id + " " + t.course + " " + t.name).join("，"));
