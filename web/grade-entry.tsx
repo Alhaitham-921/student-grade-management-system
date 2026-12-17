@@ -6,9 +6,10 @@ interface Correction {
   time: string; actor: string; before: number | string | null; after: number | string | null; reason?: string;
 }
 interface ExamRecord { corrections?: Correction[]; roundId?: number; record: number; time: string; exam?: string; score: number }
+export type GradeMode = "new" | "correct";
 export type GradeInput =
-  | { id: string; score: number; mode: string; roundId?: number; exam?: string; record?: number; reason?: string }
-  | { id: string; score: number | GradeComponents; assessmentId: string; classId: number; reason?: string };
+  | { id: string; score: number; mode: GradeMode; roundId?: number; record?: number; reason?: string }
+  | { id: string; score: number | GradeComponents; assessmentId: string; classId: number; mode: GradeMode; reason?: string };
 
 export function RuleForm({ rule, busy, save }: {
   rule: GradeRule; busy: boolean; save: (values: Record<string, unknown>) => Promise<unknown>;
@@ -79,18 +80,15 @@ function historyError(error: unknown) {
   return "暂时无法读取历史记录，请检查服务后重试。";
 }
 
-export function GradeEntry({ target, targets, student, choices, onSelect, course, revision, initialExam, busy, onSave }: {
+export function GradeEntry({ target, targets, student, choices, onSelect, course, revision, mode, busy, onSave }: {
   target: GradeTarget; targets: GradeTarget[]; choices: Student[];
-  onSelect: (student: Student, targetId: string, exam: string) => void;
-  student: Student; course: string; revision: number; initialExam: string; busy: boolean;
+  onSelect: (student: Student, targetId: string) => void;
+  student: Student; course: string; revision: number; mode: GradeMode; busy: boolean;
   onSave: (input: GradeInput, next: boolean) => Promise<void>;
 }) {
   const { round, assessment } = target;
   const row = assessment?.rows[student.id];
   const hasAssessmentGrade = !!row && row.value !== null;
-  const existing = round ? student.roundScores?.[round.id] !== undefined : student.grades.some(grade => grade.course === course);
-  const [mode, setMode] = useState(existing ? "correct" : "new");
-  const [exam, setExam] = useState(initialExam);
   const [score, setScore] = useState(typeof row?.value === "number" ? scoreText(row.value) : "");
   const [history, setHistory] = useState<ExamRecord[]>([]);
   const [assessmentHistory, setAssessmentHistory] = useState<Correction[]>();
@@ -104,7 +102,7 @@ export function GradeEntry({ target, targets, student, choices, onSelect, course
     setHistoryFailure("");
     readHistory<ExamRecord>("/api/grade-trend?" + query, revision, controller.signal).then(items => {
       if (controller.signal.aborted) return;
-      const records = round ? items.filter(r => r.roundId === round.id) : items;
+      const records = items.filter(r => round ? r.roundId === round.id : !r.roundId);
       const last = records.at(-1);
       if (!last) throw Error("没有可更正的考试");
       setHistory(records);
@@ -124,8 +122,8 @@ export function GradeEntry({ target, targets, student, choices, onSelect, course
   }, [assessment, hasAssessmentGrade, student.id, revision]);
   const corrections = assessment ? assessmentHistory
     : record === undefined ? undefined : history.find(item => item.record === record)?.corrections ?? [];
-  const correcting = assessment ? row?.value != null || assessment.published : mode === "correct";
-  const advance = assessment ? row?.value === null && !assessment.published : mode === "new";
+  const correcting = mode === "correct" || !!assessment?.published;
+  const advance = mode === "new" && !assessment?.published;
 
   return <form onSubmit={event => {
     event.preventDefault();
@@ -136,31 +134,25 @@ export function GradeEntry({ target, targets, student, choices, onSelect, course
     if (correcting && !reason) { setError("请填写更正原因"); return; }
     const input = assessment && row
       ? { id: student.id, score: readAssessmentScore(fields, assessment.rule), assessmentId: assessment.id, classId: row.classId,
-          reason }
+          mode, reason }
       : { id: student.id, score: Number(score), mode,
-          ...(mode === "new" ? (round ? { roundId: round.id } : { exam: exam.trim() }) : { record, reason }) };
+          ...(mode === "new" ? { roundId: round?.id } : { record, reason }) };
     void onSave(input, button?.value === "next");
   }}>
     <label>学生<select aria-label="学生" value={student.id} disabled={busy} onChange={e => {
       const next = choices.find(s => s.id === e.target.value);
-      if (next) onSelect(next, target.id, exam);
+      if (next) onSelect(next, target.id);
     }}>{choices.map(s => <option key={s.id} value={s.id}>{s.name} · {s.id}</option>)}</select></label>
     <p className="grade-entry-course">任教科目 · {course}</p>
-    {targets.length > 1 ? <label>考试场次<select aria-label="考试场次" title={gradeTargetLabel(target)}
+    <label>考试场次<select aria-label="考试场次" title={gradeTargetLabel(target)}
       value={target.id} disabled={busy}
-      onChange={e => onSelect(student, e.target.value, exam)}>
+      onChange={e => onSelect(student, e.target.value)}>
       {targets.map(item => <option key={item.id} value={item.id}>
         {gradeTargetLabel(item)}
         {item.assessment?.published ? "（已发布）" : ""}
       </option>)}
-    </select></label> : <p className="grade-entry-scope">考试场次 <strong>{gradeTargetLabel(target)}</strong></p>}
-    {!assessment && !round && <label>录入方式<select value={mode} onChange={event => {
-      setMode(event.target.value); setScore(""); setRecord(undefined); setError("");
-    }}>
-      <option value="new">录入新考试</option>
-      {existing && <option value="correct">更正已有成绩</option>}
-    </select></label>}
-    {!assessment && (mode === "new" ? !round && <label>考试名称<input required value={exam} onChange={e => setExam(e.target.value)} /></label> :
+    </select></label>
+    {!assessment && mode === "correct" &&
       <label>选择考试<select value={record ?? ""} onChange={event => {
         const selected = history.find(item => item.record === Number(event.target.value));
         if (selected) { setRecord(selected.record); setScore(scoreText(selected.score)); }
@@ -168,7 +160,7 @@ export function GradeEntry({ target, targets, student, choices, onSelect, course
         {history.map((item, i) => <option key={item.record} value={item.record}>
           {i + 1}. {item.exam || "未命名考试"} · {item.time} · {scoreText(item.score)} 分
         </option>)}
-      </select></label>)}
+      </select></label>}
     {(assessment ? hasAssessmentGrade : mode === "correct") && <section aria-label="历史修改记录">
       <h3>历史修改记录</h3>
       {historyFailure ? <p role="alert">{historyFailure}</p> : corrections?.length ? <ul>{[...corrections].reverse().map((item, index) => (
@@ -182,7 +174,7 @@ export function GradeEntry({ target, targets, student, choices, onSelect, course
         value={score} onChange={event => setScore(event.target.value)} /></label>}
     {error && <p role="alert">{error}</p>}
     <fieldset className="grade-buttons" disabled={busy || (assessment ? !row || row.locked :
-      mode === "correct" ? record === undefined : !round && !exam.trim())}>
+      mode === "correct" ? record === undefined : !round)}>
       <button>保存</button>
       {advance && <button value="next" className="secondary">保存并录入下一位</button>}
     </fieldset>

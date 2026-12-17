@@ -114,31 +114,33 @@ async function main() {
     await page.getByLabel("班级", { exact: true }).selectOption("0");
     await page.getByText("日常成绩 / 独立考试", { exact: true }).waitFor();
     assert.equal(await page.getByLabel("考试场次", { exact: true }).count(), 0);
-    await missing(2).click();
-    await page.getByRole("button", { name: "录入 / 修改", exact: true }).first().click();
-    const form = page.getByRole("dialog");
-    const score = form.getByRole("spinbutton");
-    await form.getByLabel("考试名称").fill("期中");
-    await score.fill("0");
-    await form.getByRole("button", { name: "保存并录入下一位" }).click();
-    await form.locator('option[value="002"]:checked').waitFor({ state: "attached" });
-    assert.equal(await form.getByLabel("考试名称").inputValue(), "期中");
-    await form.getByRole("button", { name: "关闭" }).click();
+    assert(await page.getByRole("button", { name: "录入成绩", exact: true }).isDisabled());
+    // Seed pre-existing independent scores through the compatibility API.
+    const addLegacy = async (exam, score) => {
+      const session = await (await page.request.get("/api/session")).json();
+      const snapshot = await (await page.request.get("/api/snapshot")).json();
+      const response = await page.request.post("/api/action/grade", {
+        headers: { "x-csrf-token": session.csrf },
+        data: { params: { id: "001", exam, score, mode: "new" }, revision: snapshot.revision },
+      });
+      assert(response.ok(), await response.text());
+      await page.getByRole("button", { name: "刷新", exact: true }).click();
+    };
+    await addLegacy("期中", 0);
     await missing(1).waitFor();
+    await missing(1).click();
     assert.deepEqual(await page.locator("tbody tr td:first-child").allTextContents(), ["002"]);
     await page.reload();
     await openNav(page, "成绩管理");
     await missing(1).click();
     assert.deepEqual(await page.locator("tbody tr td:first-child").allTextContents(), ["002"]);
     await missing(1).click();
-    const openFirst = () => page.getByRole("row").filter({ hasText: "001" }).getByRole("button", { name: "录入 / 修改" }).click();
-    await openFirst();
-    await form.getByLabel("录入方式").selectOption("new");
-    await form.getByLabel("考试名称").fill("期末");
-    await score.fill("90");
-    await form.getByRole("button", { name: "保存", exact: true }).click();
-    await form.waitFor({ state: "hidden" });
-    await openFirst();
+    await addLegacy("期末", 90);
+    const openFirst = (operation = "录入") => page.getByRole("row").filter({ hasText: "001" })
+      .getByRole("button", { name: operation, exact: true }).click();
+    await openFirst("修改");
+    const form = page.getByRole("dialog");
+    const score = form.getByRole("spinbutton");
     const exams = form.getByLabel("选择考试");
     await exams.locator("option").first().waitFor({ state: "attached" });
     await exams.selectOption({ index: 0 });
@@ -169,12 +171,7 @@ async function main() {
     assert.deepEqual(await history(), [["期中", 86], ["期末", 95]]);
     const classTrend = await api("grade-trend?" + new URLSearchParams({ scope: "class", id: "0", course: "数学" }));
     assert.deepEqual(classTrend.data, [], "独立录分和批量导入不能产生班级考试趋势");
-    await openFirst();
-    await form.getByLabel("录入方式").selectOption("new");
-    await form.getByLabel("考试名称").fill("复测");
-    await score.fill("95");
-    await form.getByRole("button", { name: "保存", exact: true }).click();
-    await form.waitFor({ state: "hidden" });
+    await addLegacy("复测", 95);
     assert.deepEqual(await history(), [["期中", 86], ["期末", 95], ["复测", 95]]);
     const audit = (await api("audit")).data;
     assert.match(audit, /score-correction\tstudent=001 course=数学 before=0 after=86/);
@@ -384,7 +381,7 @@ async function main() {
     await entryPage.getByRole("button", { name: "导出 CSV", exact: true }).click();
     assert.match(await (await examExport).text(), /"函数综合小测"/);
     await entryPage.getByRole("region", { name: "成绩查询面板" }).screenshot({ path: path.join(data, "named-exam-scope.png") });
-    await entryPage.getByRole("row").filter({ hasText: "001" }).getByRole("button", { name: "录入 / 修改" }).click();
+    await entryPage.getByRole("row").filter({ hasText: "001" }).getByRole("button", { name: "录入", exact: true }).click();
     const entryForm = entryPage.getByRole("dialog");
     const targetExam = entryForm.getByLabel("考试场次", { exact: true });
     assert.equal(await targetExam.inputValue(), secondId);
@@ -392,7 +389,11 @@ async function main() {
     assert(await entryForm.evaluate(el => el.scrollWidth <= el.clientWidth));
     await entryForm.screenshot({ path: path.join(data, "mobile-exam-entry.png") });
     await entryPage.setViewportSize({ width: 1280, height: 720 });
-    await targetExam.selectOption(id);
+    assert.equal(await targetExam.locator('option[value="' + id + '"]').count(), 0);
+    assert.equal(await entryForm.getByLabel("考试名称").count(), 0);
+    await entryForm.getByRole("button", { name: "关闭" }).click();
+    await entryPage.getByRole("row").filter({ hasText: "001" }).getByRole("button", { name: "修改", exact: true }).click();
+    assert.equal(await targetExam.inputValue(), id);
     await entryForm.getByLabel("更正原因").waitFor();
     await entryForm.getByRole("button", { name: "关闭" }).click();
     await entryPage.getByRole("button", { name: /^未录入 \d+$/ }).click();
@@ -409,6 +410,18 @@ async function main() {
     await entryPage.getByRole("button", { name: "未录入 0", exact: true }).waitFor();
     const secondGrades = (await (await managed(teacher, "detail?id=" + secondId)).json()).data.rows;
     assert.deepEqual(secondGrades.map(row => [row.student, row.value]), [["001", 72], ["002", 97]]);
+    await openNav(entryPage, "授权学生");
+    const authorizedExam = entryPage.getByLabel("考试场次", { exact: true });
+    assert.equal(await authorizedExam.inputValue(), secondId);
+    await entryPage.getByRole("row").filter({ hasText: "001" }).getByRole("cell", { name: "72", exact: true }).waitFor();
+    await authorizedExam.selectOption(id);
+    await entryPage.getByRole("row").filter({ hasText: "001" }).getByRole("cell", { name: "86", exact: true }).waitFor();
+    await openNav(entryPage, "成绩分析");
+    const averagesTable = entryPage.getByRole("heading", { name: "数学各场考试成绩" }).locator("..");
+    await averagesTable.getByRole("row").filter({ hasText: "函数综合小测" }).getByRole("cell", { name: "84.5 / 100", exact: true }).waitFor();
+    await averagesTable.getByRole("button", { name: "函数专题小测", exact: true }).click();
+    await entryPage.getByRole("heading", { name: "授权学生", exact: true }).waitFor();
+    assert.equal(await authorizedExam.inputValue(), id);
     const scopeURL = (exam, course) => "/api/grade-scope?" + new URLSearchParams({ exam, course });
     assert.equal((await pupil.request.get(scopeURL(secondId, "数学"))).status(), 403);
     const queryPage = await admin.newPage();
@@ -445,6 +458,8 @@ async function main() {
     const classTrendQuery = "/api/grade-trend?scope=class&id=0&course=" + encodeURIComponent("数学");
     const teacherClassTrend = async () => (await (await teacher.request.get(classTrendQuery)).json()).data;
     assert.deepEqual((await teacherClassTrend()).map(p => [p.score, p.count]), [[86, 1]]);
+    await openNav(entryPage, "成绩管理");
+    await gradeScope.selectOption(secondId);
     await entryPage.getByLabel("班级", { exact: true }).selectOption("0");
     await entryPage.getByRole("button", { name: "提交本班本科成绩", exact: true }).click();
     await entryPage.getByText("本班本科成绩已提交", { exact: true }).waitFor();

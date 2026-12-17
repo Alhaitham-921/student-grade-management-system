@@ -2,7 +2,7 @@ import { useEffect, useState } from "react";
 import { Pagination } from "./components";
 import { AssessmentWorkspace, ReviewForm, type Api } from "./assessment-workspace";
 import { assessmentValue, type Assessment, type AssessmentDetail, type AssessmentIndex, type ScopedGrades } from "./assessment-types";
-import { CourseAverages, Metrics, ScoreDistribution } from "./dashboard";
+import { CourseAverages, Metrics, ScoreDistribution, scoreSummary } from "./dashboard";
 import { GradeTrend } from "./grade-trend";
 import type { ExamProfile, Snapshot, User } from "./types";
 
@@ -233,8 +233,43 @@ export function ReviewQueue({ result, user, api, refresh }: {
   </section>;
 }
 
-export function ClassAnalysis({ api, data, user, revision, refresh }: {
+function TeacherExamAverages({ data, course, classId, onExamSelect }: {
+  data: Snapshot; course: string; classId?: number;
+  onExamSelect?: (id: string, classId?: number) => void;
+}) {
+  const managed = (data.gradingExams ?? []).flatMap(exam => {
+    const rows = Object.values(exam.rows).filter(row => classId === undefined || row.classId === classId);
+    if (!rows.length) return [];
+    const scores = rows.flatMap(row => typeof row.value === "number" ? [row.value] : []);
+    return [{ id: exam.id, title: exam.title, date: exam.date, maximum: exam.rule.maximum, scores }];
+  });
+  const shared = (data.rounds ?? []).filter(round => round.courses.includes(course)).map(round => ({
+    id: String(round.id), title: round.type, date: round.date, maximum: 100,
+    scores: data.students.flatMap(student => {
+      const score = student.roundScores?.[round.id];
+      return (classId === undefined || student.classId === classId) && score !== undefined ? [score] : [];
+    }),
+  }));
+  const exams = [...managed, ...shared].sort((a, b) => b.date.localeCompare(a.date));
+  return <section className="panel">
+    <h2>{course}各场考试成绩</h2>
+    <p className="subtext">按当前班级范围统计实际分数，含 0 分。缺考、缓考和未录入不计入均分。</p>
+    {exams.length ? <div className="table"><table>
+      <thead><tr><th>考试</th><th>日期</th><th>有分人数</th><th>平均分 / 满分</th><th>最低分</th><th>最高分</th></tr></thead>
+      <tbody>{exams.map(({ id, title, date, maximum, scores }) => <tr key={id}>
+        <td>{onExamSelect ? <button className="link" onClick={() => onExamSelect(id, classId)}>{title}</button> : title}</td>
+        <td>{date}</td><td>{scores.length}</td>
+        <td>{scores.length ? `${scoreSummary(scores).average} / ${maximum}` : "—"}</td>
+        <td>{scores.length ? Math.min(...scores) : "—"}</td>
+        <td>{scores.length ? Math.max(...scores) : "—"}</td>
+      </tr>)}</tbody>
+    </table></div> : <p className="empty">当前范围暂无考试记录。</p>}
+  </section>;
+}
+
+export function ClassAnalysis({ api, data, user, revision, refresh, onExamSelect }: {
   api: Api; data: Snapshot; user: User; revision: number; refresh: () => Promise<void>;
+  onExamSelect?: (id: string, classId?: number) => void;
 }) {
   const [scope, setScope] = useState(user.role === 0 ? "school" : "class");
   const [chart, setChart] = useState("means");
@@ -255,7 +290,10 @@ export function ClassAnalysis({ api, data, user, revision, refresh }: {
       <select value={classId ?? ""} onChange={event => setClass(event.target.value ? Number(event.target.value) : undefined)}>
         <option value="">全部授权班级</option>{data.classes.map(record => <option key={record.id} value={record.id}>{record.name}</option>)}
       </select></label></div>}
-    {chart === "means" && <CourseAverages data={summary} />}
+    {chart === "means" && <>
+      <CourseAverages data={summary} />
+      {user.role === 1 && <TeacherExamAverages data={data} course={user.course} classId={classId} onExamSelect={onExamSelect} />}
+    </>}
     {chart === "archive" && <ScoreDistribution scores={summary.students.flatMap(student => student.grades.map(grade => grade.score))} />}
     {chart === "trend" && <GradeTrend data={data} user={user} revision={revision} />}
     {(chart === "distribution" || chart === "averages") && <AssessmentWorkspace key={chart} data={data} user={user}

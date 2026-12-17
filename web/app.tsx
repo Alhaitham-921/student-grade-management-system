@@ -2,7 +2,7 @@ import { Metrics, ScoreDistribution, scoreSummary } from "./dashboard";
 import { Navigation, homePages, roleNavigation } from "./navigation";
 import { AssessmentWorkspace, BatchForm } from "./assessment-workspace";
 import { StudentAnalysis } from "./exam-radar";
-import { GradeEntry, RuleForm, gradeTargetCategory, gradeTargetLabel, type GradeInput, type GradeTarget } from "./grade-entry";
+import { GradeEntry, RuleForm, gradeTargetCategory, gradeTargetLabel, type GradeInput, type GradeMode, type GradeTarget } from "./grade-entry";
 import { BookIcon, Status, MyScores, Pagination } from "./components";
 import { ClassRanking } from "./class-ranking";
 import { ClassAnalysis, DashboardHome, ReviewQueue, useExamReports, type Destination } from "./workbench";
@@ -136,6 +136,7 @@ function App() {
     if (hasDrawer) dialog.current?.showModal();
   }, [hasDrawer]);
   const gradePage = user?.role === 0 ? "成绩查询" : user?.role === 1 ? "成绩管理" : "我的成绩";
+  const [authorizedExamId, setAuthorizedExamId] = useState("");
   const [destination, setDestination] = useState<Destination>({});
   const [analysisScope, setAnalysisScope] = useState("class");
   const [batchOpen, setBatchOpen] = useState(false);
@@ -265,11 +266,13 @@ function App() {
     if (defaultTargetId) setGradeScope(scope => scope === "auto" ? defaultTargetId : scope);
   }, [defaultTargetId]);
 
-  const activeTarget = page === "成绩管理"
+  const authorizedPage = page === "授权学生";
+  const authorizedExam = scheduledTargets.find(target => target.id === authorizedExamId) ?? heldTargets[0] ?? scheduledTargets[0];
+  const activeTarget = authorizedPage ? authorizedExam : page === "成绩管理"
     ? defaultTarget ?? scheduledTargets.find(target => target.id === gradeScope) : undefined;
   const round = activeTarget?.round;
   const gradingExam = activeTarget?.assessment;
-  const progressExam = gradingExam?.id;
+  const progressExam = page === "成绩管理" ? gradingExam?.id : undefined;
   const progressKey = progressExam + ":" + rev + ":" + refreshCount;
   useEffect(() => {
     if (!progressExam) return;
@@ -292,18 +295,18 @@ function App() {
     finally { await refresh(); setBusy(false); }
   }
   const classOptions = queryAssessment ? queryAssessment.classes.map(c => ({ ...c, inactive: false }))
-    : gradingExam ? gradingExam.classes
+    : gradingExam && !authorizedPage ? gradingExam.classes
     .filter(c => Object.values(gradingExam.rows).some(row => row.classId === c.id))
     .map(c => ({ ...c, inactive: false })) : data.classes;
   const roster: Student[] = queryAssessment
     ? scopedRows.map(row => ({ id: row.id, name: row.name, classId: row.classId, grades: [], teachers: [] }))
     : data.students;
-  const matched = roster.filter(s => matchesFilter(s, gradingExam));
+  const matched = roster.filter(s => matchesFilter(s, authorizedPage ? undefined : gradingExam));
   const gradeDetails = (s: Student) => queryTarget ? scopedValues.get(s.id) : gradingExam?.rows[s.id];
   const maximum = gradingExam?.rule.maximum ?? scopedRows[0]?.rule?.maximum ?? 100;
   const gradeValue = (s: Student) => queryTarget ? scopedValues.get(s.id)?.value ?? null :
     gradingExam ? gradingExam.rows[s.id]?.value ?? null :
-    round ? s.roundScores?.[round.id] ?? null : s.grades.find(g => g.course === selectedCourse)?.score ?? null;
+    round ? s.roundScores?.[round.id] ?? null : authorizedPage ? null : s.grades.find(g => g.course === selectedCourse)?.score ?? null;
   const score = (s: Student) => {
     const value = gradeValue(s);
     return typeof value === "number" ? value : null;
@@ -324,9 +327,27 @@ function App() {
   const gradeCategories = [...new Set(allTargets.map(gradeTargetCategory))];
   const categoryTargets = allTargets.filter(target => !gradeCategory || gradeTargetCategory(target) === gradeCategory);
 
+  function entryTargets(student: Student, mode: GradeMode) {
+    const targets = scheduledTargets.filter(target => {
+      if (!canRecord(student, target) || !matchesFilter(student, authorizedPage ? undefined : target.assessment)) return false;
+      if (mode === "new") return !target.assessment?.published && needsScore(student, target);
+      return target.assessment ? target.assessment.rows[student.id]?.value != null
+        : student.roundScores?.[target.round!.id] !== undefined;
+    });
+    if (mode === "correct" && !targets.length && student.grades.some(grade => grade.course === selectedCourse) &&
+        !scheduledTargets.some(target => target.assessment?.rows[student.id]?.value != null ||
+          target.round && student.roundScores?.[target.round.id] !== undefined))
+      return [independentGrades];
+    return targets;
+  }
+  const gradeMode: GradeMode = drawer?.value.mode === "correct" ? "correct" : "new";
   const gradeStudent = drawer?.op === "grade" ? data.students.find(s => s.id === drawer.value.id) : undefined;
-  const drawerTarget = gradeStudent ? allTargets.find(target => target.id === drawer?.value.targetId) : undefined;
-  const recordableRows = activeTarget ? rows.filter(s => canRecord(s, activeTarget)) : rows;
+  const drawerTargets = gradeStudent ? entryTargets(gradeStudent, gradeMode) : [];
+  const drawerTarget = drawerTargets.find(target => target.id === drawer?.value.targetId);
+  const nextEntry = page === "成绩管理" ? rows.find(s => entryTargets(s, "new").some(target => target.id === activeTarget?.id))
+    ?? rows.find(s => entryTargets(s, "new").length) : undefined;
+  const nextCorrection = page === "成绩管理" ? rows.find(s => entryTargets(s, "correct").some(target => target.id === activeTarget?.id))
+    ?? rows.find(s => entryTargets(s, "correct").length) : undefined;
   function openStudentDetail(student: Student) {
     const exam = queryTarget ?? activeTarget;
     const assessment = queryAssessment ?? gradingExam;
@@ -334,10 +355,12 @@ function App() {
     const scoped = exam ? { exam: gradeTargetLabel(exam), course: selectedCourse, score: gradeValue(student), className: label } : undefined;
     setDrawer({ op: "detail", value: { ...student, scoped } });
   }
-  function openGrade(student: Student, targetId = activeTarget?.id ?? independentGrades.id, exam = "") {
-    const selected = allTargets.find(target => target.id === targetId && canRecord(student, target));
+  function openGrade(student: Student, mode: GradeMode, targetId = activeTarget?.id) {
+    const targets = entryTargets(student, mode);
+    const selected = targets.find(target => target.id === targetId) ?? targets[0];
+    if (!selected) return;
     setError("");
-    setDrawer({ op: "grade", value: { id: student.id, targetId: selected?.id ?? independentGrades.id, exam } });
+    setDrawer({ op: "grade", value: { id: student.id, targetId: selected.id, mode } });
   }
   async function saveGrade(input: GradeInput, advance: boolean) {
     setBusy(true);
@@ -368,7 +391,7 @@ function App() {
         const next = latest.data.students.slice(position + 1).find(s => pending.includes(s)) ?? pending[0];
         if (next) setDrawer({ op: "grade", value: { id: next.id,
           targetId: "assessmentId" in input ? input.assessmentId : String(input.roundId ?? 0),
-          exam: "exam" in input ? input.exam : "" } });
+          mode: "new" } });
         else setNote("成绩已保存，当前范围已无待补录学生");
       }
     } catch (e) {
@@ -399,6 +422,7 @@ function App() {
     if (!user || !roleNavigation[user.role].some(group => group.pages.includes(n)) || user.mustChangePassword && n !== "账号设置") return;
     setPage(n);
     setDestination(target);
+    setAuthorizedExamId(n === "授权学生" ? target.exam ?? "" : "");
     setBatchOpen(false);
     setNotificationsOpen(false);
     setAnalysisScope("class");
@@ -540,6 +564,13 @@ function App() {
           </select>
         </label>
       )}
+      {authorizedPage && <label className="exam-select">考试场次
+        <select aria-label="考试场次" disabled={!authorizedExam} value={authorizedExam?.id ?? ""}
+          onChange={event => { setAuthorizedExamId(event.target.value); setIndex(1); setSort(undefined); }}>
+          {!authorizedExam && <option value="">暂无考试</option>}
+          {scheduledTargets.map(target => <option key={target.id} value={target.id}>{gradeTargetLabel(target)}</option>)}
+        </select>
+      </label>}
       {page === "成绩管理" && (scheduledTargets.length ? (
         <label className="exam-select">考试场次
           <select aria-label="考试场次" title={gradeTargetLabel(activeTarget ?? independentGrades)}
@@ -595,6 +626,7 @@ function App() {
           setCourse("");
           setQueryExamId("");
           setGradeCategory("");
+          setAuthorizedExamId("");
           setMissingOnly(false);
           setSort(undefined);
           setIndex(1);
@@ -763,7 +795,8 @@ function App() {
               <button type="button" aria-pressed={analysisScope === "class"} onClick={() => setAnalysisScope("class")}>班级</button>
               <button type="button" aria-pressed={analysisScope === "student"} onClick={() => setAnalysisScope("student")}>学生</button>
             </div>}
-            {user.role === 1 && analysisScope === "class" ? <ClassAnalysis data={data} user={user} revision={rev} api={api} refresh={refresh} />
+            {user.role === 1 && analysisScope === "class" ? <ClassAnalysis data={data} user={user} revision={rev} api={api} refresh={refresh}
+              onExamSelect={(exam, classId) => changePage("授权学生", { exam, classId })} />
               : <StudentAnalysis data={data} user={user} revision={rev} />}
           </>}
           {page === "成绩复核" && <>
@@ -904,6 +937,8 @@ function App() {
               {isGradePage && gradeView === "published" && <AssessmentWorkspace data={data} user={user} revision={rev}
                 api={api} refresh={refresh} showRadar={() => changePage("成绩分析")} />}
               {(studentTable || stats) && filter}
+              {page === "成绩管理" && showGradeDetails && !scheduledTargets.length &&
+                <p>请先在 <button className="link" onClick={() => changePage("考试任务")}>考试任务</button> 安排考试，再录入成绩。</p>}
               {showGradeDetails && selectedCourse && user.role !== 2 && showScopedGrades && <Metrics items={[
                 { label: user.role === 1 ? "应录入" : "当前筛选学生", value: selectedGroup?.total ?? matched.length },
                 { label: "已登记", value: selectedGroup?.done ?? matched.length - missing.length, detail: "含缺考、缓考" },
@@ -915,10 +950,12 @@ function App() {
               {showGradeDetails && user.role !== 2 && <div className="actions grade-actions">
               {page === "成绩管理" && showGradeDetails && (
                 <>
-                  <button disabled={!recordableRows.length}
-                    onClick={() => openGrade(recordableRows.find(s => gradeValue(s) === null) ?? recordableRows[0])}>
+                  <button disabled={!nextEntry}
+                    onClick={() => nextEntry && openGrade(nextEntry, "new")}>
                     录入成绩
                   </button>
+                  <button className="secondary" disabled={!nextCorrection}
+                    onClick={() => nextCorrection && openGrade(nextCorrection, "correct")}>修改成绩</button>
                   {canImportAssessment && <button className="secondary" aria-expanded={batchOpen}
                     onClick={() => setBatchOpen(open => !open)}>批量导入</button>}
                   {!gradingExam && <label className="fileButton">
@@ -999,7 +1036,7 @@ function App() {
               {studentTable && showScopedGrades && (
                 <>
                   <section className="table student-grid">
-                    <div className="table-heading"><h2>{showGradeDetails ? "成绩明细" : "学生名单"}</h2><small>共 {rows.length} 名学生</small></div>
+                    <div className="table-heading"><h2>{showGradeDetails ? "成绩明细" : "学生名单"}</h2><small>{authorizedPage && authorizedExam ? gradeTargetLabel(authorizedExam) + " · " : ""}共 {rows.length} 名学生</small></div>
                     <table>
                       <thead>
                         <tr>
@@ -1039,7 +1076,7 @@ function App() {
                               </button>
                             </td>
                             <td>{(queryAssessment ?? gradingExam)
-                              ? (queryAssessment ?? gradingExam)?.classes.find(c => c.id === gradeClassId(s, gradingExam))?.name
+                              ? (queryAssessment ?? gradingExam)?.classes.find(c => c.id === gradeClassId(s, gradingExam))?.name ?? className(s.classId)
                               : className(s.classId)}</td>
                             <td>
                               {page === "学生管理" ? (
@@ -1058,7 +1095,8 @@ function App() {
                                       : "score-value"
                                   }
                                 >
-                                  {typeof gradeValue(s) === "number" ? Number(score(s)!.toFixed(2)) : gradeValue(s) ?? "未录入"}
+                                  {typeof gradeValue(s) === "number" ? Number(score(s)!.toFixed(2)) : gradeValue(s) ??
+                                    (authorizedPage && gradingExam && !gradingExam.rows[s.id] ? "未参加" : authorizedPage && !authorizedExam ? "—" : "未录入")}
                                   {score(s) !== null && maximum !== 100 && ` / ${maximum}`}
                                   {gradeDetails(s)?.components && <small className="grade-entry-course">
                                     平时 {gradeDetails(s)?.components?.usual} · 期末 {gradeDetails(s)?.components?.final}
@@ -1074,7 +1112,7 @@ function App() {
                             </td>
                             {(user.role === 1 || (showGradeDetails && selectedCourse)) && (
                               <td>
-                                {typeof gradeValue(s) === "string"
+                                {authorizedPage && (!authorizedExam || gradingExam && !gradingExam.rows[s.id]) ? "—" : typeof gradeValue(s) === "string"
                                   ? <span className="status missing">{gradeValue(s)}</span> : <Status value={score(s)} maximum={maximum} />}
                               </td>
                             )}
@@ -1090,13 +1128,12 @@ function App() {
                                     编辑
                                   </button>
                                 ) : user.role === 1 ? (
-                                  <button
-                                    className="link"
-                                    disabled={!!activeTarget && !canRecord(s, activeTarget)}
-                                    onClick={() => openGrade(s)}
-                                  >
-                                    录入 / 修改
-                                  </button>
+                                  <div className="actions">
+                                    <button className="link" disabled={!entryTargets(s, "new").length}
+                                      onClick={() => openGrade(s, "new")}>录入</button>
+                                    <button className="link" disabled={!entryTargets(s, "correct").length}
+                                      onClick={() => openGrade(s, "correct")}>修改</button>
+                                  </div>
                                 ) : (
                                   <button
                                     className="link"
@@ -1342,7 +1379,7 @@ function App() {
                     teacher: "教师档案",
                     class: "班级设置",
                     "class-teachers": "管理授课教师",
-                    grade: "录入 / 修改成绩",
+                    grade: gradeMode === "correct" ? "修改成绩" : "录入成绩",
                     detail: "学生完整成绩",
                     seed: "补充示例数据",
                     csv: "CSV 导入预览",
@@ -1427,13 +1464,13 @@ function App() {
                 )}
               </>
             ) : drawer.op === "grade" ? (
-              gradeStudent && drawerTarget && canRecord(gradeStudent, drawerTarget)
+              gradeStudent && drawerTarget
                 ? <GradeEntry key={gradeStudent.id + ":" + drawerTarget.id + ":" + rev} student={gradeStudent}
-                    target={drawerTarget} targets={allTargets.filter(target => canRecord(gradeStudent, target))}
+                    target={drawerTarget} targets={drawerTargets}
                     choices={data.students.filter(s => s.id === gradeStudent.id ||
-                      (matchesFilter(s, drawerTarget.assessment) && canRecord(s, drawerTarget)))}
-                    onSelect={openGrade} course={user.course} revision={rev}
-                    initialExam={drawer.value.exam ?? ""} busy={busy} onSave={saveGrade} />
+                      entryTargets(s, gradeMode).length > 0)}
+                    onSelect={(student, targetId) => openGrade(student, gradeMode, targetId)} course={user.course} revision={rev}
+                    mode={gradeMode} busy={busy} onSave={saveGrade} />
                 : <p>录入范围已更新，请关闭后重新选择学生和考试。</p>
             ) : (
               <form
@@ -1509,7 +1546,6 @@ function App() {
                             classId: "班级",
                             inactive: "班级状态",
                             score: "成绩（0–100）",
-                            exam: "考试名称（选填）",
                             password: "密码",
                             confirm:
                               drawer.op === "clear"
