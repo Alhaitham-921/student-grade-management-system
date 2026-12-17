@@ -930,3 +930,6 @@ form label { margin-bottom: 14px; gap: 6px; }
 .demo-login legend { padding-inline: 4px; font-weight: 650; }
 .demo-login > div { display: flex; flex-wrap: wrap; gap: 6px; }
 .login .demo-login button { width: auto; margin: 0; padding: 6px 10px; }
+
+.pagination-controls { flex-wrap: wrap; }
+.pagination-controls label { display: inline-flex; gap: 6px; align-items: center; }

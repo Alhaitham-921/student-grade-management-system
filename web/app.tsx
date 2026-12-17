@@ -66,6 +66,31 @@ const gradeViews = {
 type GradeView = keyof typeof gradeViews;
 const independentGrades: GradeTarget = { id: "0", title: "日常成绩 / 独立考试" };
 
+function Pagination({ label, page, pageCount, onPageChange, summary }: {
+  label: string;
+  page: number;
+  pageCount: number;
+  onPageChange: (page: number) => void;
+  summary?: string;
+}) {
+  return <div className="pagination" role="group" aria-label={label}>
+    <span role="status">第 {page} / {pageCount} 页{summary ? " · " + summary : ""}</span>
+    <span className="pagination-controls">
+      <button type="button" className="secondary" disabled={page === 1}
+        onClick={() => onPageChange(page - 1)}>上一页</button>
+      <label>跳至
+        <select aria-label="跳至页码" value={page} disabled={pageCount === 1}
+          onChange={event => onPageChange(Number(event.target.value))}>
+          {Array.from({ length: pageCount }, (_, index) => index + 1).map(number =>
+            <option key={number} value={number}>第 {number} 页</option>)}
+        </select>
+      </label>
+      <button type="button" className="secondary" disabled={page === pageCount}
+        onClick={() => onPageChange(page + 1)}>下一页</button>
+    </span>
+  </div>;
+}
+
 function UserAccounts({ users }: { users: User[] }) {
   const [role, setRole] = useState("");
   const [page, setPage] = useState(1);
@@ -97,13 +122,7 @@ function UserAccounts({ users }: { users: User[] }) {
           {!accounts.length && <tr><td colSpan={3}>暂无此类账号</td></tr>}
         </tbody>
       </table>
-      <div className="pagination" aria-label="用户账号分页">
-        <span aria-live="polite">第 {current} / {pages} 页</span>
-        <span>
-          <button className="secondary" disabled={current === 1} onClick={() => setPage(current - 1)}>上一页</button>
-          <button className="secondary" disabled={current === pages} onClick={() => setPage(current + 1)}>下一页</button>
-        </span>
-      </div>
+      <Pagination label="用户账号分页" page={current} pageCount={pages} onPageChange={setPage} />
     </section>
   );
 }
@@ -324,7 +343,8 @@ function App() {
     }
     return a[sort.key].localeCompare(b[sort.key], "zh-CN", { numeric: true }) * (sort.descending ? -1 : 1);
   }) : rows;
-  const tablePage = Math.min(index, Math.max(1, Math.ceil(rows.length / 10)));
+  const tablePages = Math.max(1, Math.ceil(rows.length / 10));
+  const tablePage = Math.min(index, tablePages);
   const allTargets = [...scheduledTargets, independentGrades];
   const gradeCategories = [...new Set(allTargets.map(gradeTargetCategory))];
   const categoryTargets = allTargets.filter(target => !gradeCategory || gradeTargetCategory(target) === gradeCategory);
@@ -1121,26 +1141,9 @@ function App() {
                         {missingOnly ? "当前范围已无待补录学生。" : "没有符合条件的学生。"}
                       </p>
                     )}
-                    <div className="pagination">
-                      <span>{rows.length ? `显示 ${(tablePage - 1) * 10 + 1}–${Math.min(tablePage * 10, rows.length)} 项` : "0 项"}</span>
-                      <span>
-                        <button
-                          className="secondary"
-                          disabled={tablePage === 1}
-                          onClick={() => setIndex(tablePage - 1)}
-                        >
-                          上一页
-                        </button>{" "}
-                        {tablePage}{" "}
-                        <button
-                          className="secondary"
-                          disabled={tablePage * 10 >= rows.length}
-                          onClick={() => setIndex(tablePage + 1)}
-                        >
-                          下一页
-                        </button>
-                      </span>
-                    </div>
+                    <Pagination label={showGradeDetails ? "成绩明细分页" : "学生名单分页"}
+                      page={tablePage} pageCount={tablePages} onPageChange={setIndex}
+                      summary={rows.length ? `显示 ${(tablePage - 1) * 10 + 1}–${Math.min(tablePage * 10, rows.length)} 项` : "0 项"} />
                   </section>
                 </>
               )}
