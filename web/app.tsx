@@ -1,5 +1,5 @@
 import { Metrics, ScoreDistribution, scoreSummary } from "./dashboard";
-import { Navigation, homePages, roleNavigation } from "./navigation";
+import { icons, Navigation, homePages, roleNavigation } from "./navigation";
 import { AssessmentWorkspace, BatchForm } from "./assessment-workspace";
 import { StudentAnalysis } from "./exam-radar";
 import { GradeEntry, RuleForm, gradeTargetCategory, gradeTargetLabel, type GradeInput, type GradeMode, type GradeTarget } from "./grade-entry";
@@ -659,10 +659,10 @@ function App() {
         </div>
         <Navigation role={user.role} active={page} locked={user.mustChangePassword} navigate={changePage} />
         <footer>
-          <strong>{user.name}</strong>
-          <small>
-            {user.username} {user.course}
-          </small>
+          <div className="footer-account">
+            <span className="account-avatar" aria-hidden="true">{user.name.slice(0, 1)}</span>
+            <div><strong>{user.name}</strong><small>{user.username} {user.course}</small></div>
+          </div>
           <button
             className="secondary"
             onClick={async () => {
@@ -705,7 +705,7 @@ function App() {
           </div>
           {!user.mustChangePassword && <details className="header-notifications" open={notificationsOpen}
             onToggle={event => setNotificationsOpen(event.currentTarget.open)}>
-            <summary>通知</summary>
+            <summary aria-label="通知"><svg viewBox="0 0 24 24" aria-hidden="true"><path d={icons["通知"]} /></svg>{pendingGroups + pendingReviews > 0 && <i aria-hidden="true" />}</summary>
             <div className="notification-panel">
               {reports?.error ? <p role="alert">通知读取失败，请刷新后重试。</p> : !reports?.reports
                 ? <p role="status">正在读取任务…</p> : <>

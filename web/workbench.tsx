@@ -1,3 +1,4 @@
+import { icons } from "./navigation";
 import { useEffect, useState } from "react";
 import { Pagination } from "./components";
 import { AssessmentWorkspace, ReviewForm, type Api } from "./assessment-workspace";
@@ -71,7 +72,7 @@ export function DashboardHome({ data, user, api, revision, result, navigate }: {
   const firstRow = (currentPage - 1) * progressPageSize;
   const visibleProgress = user.role === 0 ? latest.slice(firstRow, firstRow + progressPageSize) : latest;
   return <>
-    <Metrics items={user.role === 0 ? [
+    <Metrics symbols={user.role === 0 ? ["学生管理", "教师管理", "班级管理", "考试"] : ["成绩", "考试", "待办", "系统首页"]} items={user.role === 0 ? [
       { label: "学生", value: data.students.length },
       { label: "教师", value: data.users.filter(person => person.role === 1).length },
       { label: "启用班级", value: data.classes.filter(record => !record.inactive).length },
@@ -85,11 +86,11 @@ export function DashboardHome({ data, user, api, revision, result, navigate }: {
     <section className="panel home-section">
       <h2>{user.role === 0 ? "待办事项" : "教学待办"}</h2>
       <ul className="task-list">{tasks.map(task => <li key={task.label}>
-        <span>{task.label}</span><strong>{display(task.count)}</strong>
-        <button className={task === tasks[0] ? undefined : "secondary"} onClick={() => navigate(task.page, task.target)}>查看任务</button>
+        <span className="task-label"><svg viewBox="0 0 24 24" aria-hidden="true"><path d={icons[task.page.startsWith("考试") ? "考试" : task.page === "成绩复核" ? "待办" : "成绩"]} /></svg>{task.label}</span><strong>{display(task.count)}</strong>
+        <button className="link" onClick={() => navigate(task.page, task.target)}>查看任务</button>
       </li>)}</ul>
     </section>
-    {result?.error ? <p className="error" role="alert">{result.error}</p> : !result ? <p role="status">正在读取考试进度…</p> : null}
+    {result?.error ? <p className="error" role="alert">{result.error}</p> : !result ? <p className="load-state" role="status">正在读取考试进度…</p> : null}
     <section className="panel home-section">
       <h2>{user.role === 0 ? "近期考试登记进度" : "近期教学任务"}</h2>
       {latest.length ? <div className="table"><table>
@@ -98,10 +99,10 @@ export function DashboardHome({ data, user, api, revision, result, navigate }: {
           <td><button className="link" onClick={() => navigate(user.role === 0 ? "考试管理" : "成绩管理",
             { exam: exam.id, classId: group.classId, module: "progress" })}>{exam.title}</button></td><td>{exam.date}</td>
           <td>{exam.classes.find(record => record.id === group.classId)?.name}</td><td>{group.course}</td>
-          <td>{group.done} / {group.total}</td>
+          <td><div className="exam-progress">{group.total > 0 && <progress aria-label="登记进度" value={group.done} max={group.total} />}<span>{group.done} / {group.total}</span></div></td>
           <td><span className={"status " + (exam.published || group.submitted ? "pass" : "missing")}>{exam.published ? "已发布" : group.submitted ? "已提交" : "录入中"}</span></td>
         </tr>)}</tbody>
-      </table></div> : result?.reports && <p>暂无考试登记任务。</p>}
+      </table></div> : result?.reports && <p className="empty">暂无考试登记任务。</p>}
       {user.role === 0 && progressPages > 1 && <Pagination label="近期考试登记进度分页"
         page={currentPage} pageCount={progressPages} onPageChange={setProgressPage}
         summary={`显示 ${firstRow + 1}–${Math.min(firstRow + progressPageSize, latest.length)} 项，共 ${latest.length} 项`} />}

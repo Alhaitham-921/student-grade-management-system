@@ -1,3 +1,4 @@
+import { icons } from "./navigation";
 import type { Snapshot } from "./types";
 
 export function scoreSummary(scores: number[]) {
@@ -9,9 +10,9 @@ export function scoreSummary(scores: number[]) {
   return { average, pass: rate(60), excellent: rate(90) };
 }
 
-export function Metrics({ items }: { items: { label: string; value: string | number; detail?: string }[] }) {
-  return <dl className="metrics">{items.map(({ label, value, detail }) =>
-    <div key={label}><dt>{label}</dt><dd>{value}</dd>{detail && <dd className="metric-detail">{detail}</dd>}</div>
+export function Metrics({ items, symbols = [] }: { symbols?: string[]; items: { label: string; value: string | number; detail?: string }[] }) {
+  return <dl className="metrics">{items.map(({ label, value, detail }, index) =>
+    <div key={label}><dt>{label}{symbols[index] && <span className="metric-icon"><svg viewBox="0 0 24 24" aria-hidden="true"><path d={icons[symbols[index]]} /></svg></span>}</dt><dd>{value}</dd>{detail && <dd className="metric-detail">{detail}</dd>}</div>
   )}</dl>;
 }
 

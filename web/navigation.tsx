@@ -1,4 +1,6 @@
-const icons: Record<string, string> = {
+export const icons: Record<string, string> = {
+  "待办": "M9 11l2 2 4-4 M5 4h14v16H5z M9 17h6",
+  "通知": "M18 8a6 6 0 0 0-12 0c0 6-3 6-3 8h18c0-2-3-2-3-8 M10 20a2 2 0 0 0 4 0",
   "系统首页": "M3 3h7v7H3z M14 3h7v7h-7z M3 14h7v7H3z M14 14h7v7h-7z",
   "学生管理": "M16 21v-2a4 4 0 0 0-4-4H8a4 4 0 0 0-4 4v2 M20 21v-2a4 4 0 0 0-2-3.46 M14 7a4 4 0 1 1-8 0 4 4 0 0 1 8 0Z",
   "教师管理": "M2 4h20v13H2z M8 21h8 M12 17v4 M6 8h5 M6 12h9",
