@@ -939,7 +939,7 @@ function App() {
                 <GradeRanking studentId={user.username} exams={data.queryExams ?? []} revision={rev} />}
               {isGradePage && gradeView === "analysis" && <ClassAnalysis data={data} user={user} revision={rev} api={api} refresh={refresh} />}
               {isGradePage && gradeView === "published" && <AssessmentWorkspace data={data} user={user} revision={rev}
-                api={api} refresh={refresh} showRadar={() => changePage("成绩分析")} />}
+                api={api} refresh={refresh} />}
               {(studentTable || stats) && filter}
               {page === "成绩管理" && showGradeDetails && !scheduledTargets.length &&
                 <p>请先在 <button className="link" onClick={() => changePage("考试任务")}>考试任务</button> 安排考试，再录入成绩。</p>}

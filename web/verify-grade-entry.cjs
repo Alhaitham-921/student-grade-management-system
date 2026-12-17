@@ -507,7 +507,9 @@ async function main() {
     await pupilPage.reload();
     await openNav(pupilPage, "我的成绩");
     await pupilView.selectOption("published");
-    await pupilPage.getByRole("button", { name: "查看考生成绩分析", exact: true }).click();
+    await pupilPage.getByRole("link", { name: "下载本学期成绩单" }).waitFor();
+    assert.equal(await pupilPage.getByRole("button", { name: "查看考生成绩分析", exact: true }).count(), 0);
+    await openNav(pupilPage, "成绩分析");
     await pupilPage.getByRole("button", { name: "考核雷达图", exact: true }).click();
     await pupilPage.getByLabel("查看考核轮次").selectOption(secondId);
     await pupilPage.getByLabel("对比上次同类考试").check();

@@ -153,9 +153,9 @@ function Distribution({ rows }: { rows: AssessmentRow[] }) {
   </div>;
 }
 
-export function AssessmentWorkspace({ data, user, revision, api, refresh, showRadar, chart, initial, navigateToGrades, reviews }: {
+export function AssessmentWorkspace({ data, user, revision, api, refresh, chart, initial, navigateToGrades, reviews }: {
   data: Snapshot; user: User; revision: number; api: Api; refresh: () => Promise<void>;
-  showRadar?: () => void; chart?: "distribution" | "averages";
+  chart?: "distribution" | "averages";
   initial?: { exam?: string; classId?: number; module?: string };
   navigateToGrades?: (exam: string, classId?: number) => void;
   reviews?: React.ReactNode;
@@ -281,7 +281,6 @@ export function AssessmentWorkspace({ data, user, revision, api, refresh, showRa
       {examFilters}
       {user.role === 2 && exam && <div className="actions">
         <a href={endpoint("export", { term: term || exam.term })}>下载本学期成绩单</a>
-        <button className="secondary" onClick={showRadar}>查看考生成绩分析</button>
       </div>}
       {exam && <div className="exam-context-meta">
         <strong>{exam.title}</strong><span>{exam.date} · {exam.term} · {exam.category}</span>
