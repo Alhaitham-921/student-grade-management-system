@@ -925,3 +925,8 @@ form label { margin-bottom: 14px; gap: 6px; }
   .header-system, .header-system + span, .breadcrumbs span { display: none; }
   .task-list button { padding-inline: 9px; }
 }
+
+.demo-login { margin: 16px 0 18px; border: 1px solid var(--line); border-radius: 8px; padding: 10px 12px 12px; }
+.demo-login legend { padding-inline: 4px; font-weight: 650; }
+.demo-login > div { display: flex; flex-wrap: wrap; gap: 6px; }
+.login .demo-login button { width: auto; margin: 0; padding: 6px 10px; }

@@ -46,6 +46,15 @@ const pageDescriptions: Record<string, string> = {
   系统管理: "查看账号、操作日志并维护系统数据。",
   账号设置: "管理当前账号的登录密码。",
 };
+const demoAccounts = [
+  { label: "管理员", username: "admin", password: "admin" },
+  ...["数学", "英语", "物理"].map((course, index) => ({
+    label: course + "教师", username: "T270" + (index + 2), password: "Demo1234",
+  })),
+  ...["26090101", "26090201", "26090304"].map((username, index) => ({
+    label: (index + 1) + "班学生", username, password: username,
+  })),
+];
 const names = ["管理员", "教师", "学生"];
 const gradeViews = {
   details: "成绩明细",
@@ -411,6 +420,24 @@ function App() {
     setMenu(false);
     setNote("");
   }
+  async function signIn(credentials: Record<string, unknown>, demo = false) {
+    if (busy) return;
+    setBusy(true);
+    setError("");
+    try {
+      // Refresh the session token and verify the workspace after a service restart.
+      const session = await api("session");
+      setPortableDemo(session.portableDemo === true);
+      if (demo && session.portableDemo !== true) throw Error("请从演示工作区使用一键登录。");
+      const result = await api<User>("login", credentials);
+      setRev(result.revision);
+      setUser(result.data);
+    } catch (error) {
+      setError(error instanceof Error ? error.message : String(error));
+    } finally {
+      setBusy(false);
+    }
+  }
   if (!ready) return <main>正在连接数据服务…</main>;
   if (!user)
     return (
@@ -422,23 +449,9 @@ function App() {
           <ul><li>学生与班级档案</li><li>考试与成绩记录</li><li>成绩分析与班级排名</li></ul>
         </div>
         <form
-          onSubmit={async (e) => {
-            e.preventDefault();
-            setBusy(true);
-            setError("");
-            try {
-              const f = new FormData(e.currentTarget);
-              // The service may have restarted while this login page stayed open.
-              await api("session");
-              const r = await api<User>("login", Object.fromEntries(f));
-              setRev(r.revision);
-              setError("");
-              setUser(r.data);
-            } catch (e) {
-              setError(e instanceof Error ? e.message : String(e));
-            } finally {
-              setBusy(false);
-            }
+          onSubmit={event => {
+            event.preventDefault();
+            void signIn(Object.fromEntries(new FormData(event.currentTarget)));
           }}
         >
           <div className="mark">
@@ -446,6 +459,13 @@ function App() {
           </div>
           <h1>登录工作台</h1>
           <p>{portableDemo ? "演示工作区 · 九年级样例数据" : "使用管理员账号、教师工号或学生学号登录"}</p>
+          {portableDemo && <fieldset className="demo-login">
+            <legend>演示账号一键登录</legend>
+            <div>{demoAccounts.map(({ label, username, password }) => <button className="secondary"
+              type="button" key={username} disabled={busy} onClick={() => void signIn({ username, password }, true)}>
+              {label}
+            </button>)}</div>
+          </fieldset>}
           <label>
             账号
             <input
@@ -470,9 +490,7 @@ function App() {
             </p>
           )}
           <button disabled={busy}>登录</button>
-          <small>{portableDemo
-            ? "管理员 admin / admin · 教师 T2702 / Demo1234 · 学生 26090101 / 26090101"
-            : "学生初始密码与学号相同；管理员首次登录须修改默认密码。"}</small>
+          {!portableDemo && <small>学生初始密码与学号相同；管理员首次登录须修改默认密码。</small>}
         </form>
       </div>
     );
