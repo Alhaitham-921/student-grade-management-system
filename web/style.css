@@ -588,12 +588,13 @@ main:has(.summary) .table td {
 .assessment-setup form, .assessment-tools form { margin-top: 15px; }
 .assessment-setup form.filters { margin-bottom: 0; }
 .assessment-tools form { max-width: 540px; }
-.assessment-checks { display: flex; flex-wrap: wrap; gap: 10px 16px; }
+.assessment-checks { display: grid; gap: 10px; }
 .assessment-inline { display: flex; flex-wrap: wrap; align-items: flex-end; gap: 12px; margin-bottom: 22px; }
 .assessment-fields > label, .assessment-inline > label, .assessment-checks > label { margin: 0; min-width: 0; }
 .assessment-inline > label { flex: 1 1 9rem; }
 .assessment-checks label, form .assessment-check { display: flex; align-items: center; gap: 6px; }
 .assessment-checks input, .assessment-check input { margin: 0; }
+.assessment-checks input[type="checkbox"] { flex: none; width: auto; }
 .assessment-publish { margin-top: 16px; }
 .assessment-review p { white-space: normal; margin-block: 0 4px; overflow-wrap: anywhere; min-width: 10em; }
 .radar-shape .radar-comparison { fill: none; stroke: #2563eb; stroke-dasharray: 5 4; }
