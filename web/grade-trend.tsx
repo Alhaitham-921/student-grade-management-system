@@ -93,8 +93,9 @@ export function GradeTrend({ data, user, revision, profiles, onExamSelect }: {
   const showChart = !!point;
   const start = Date.parse(points[0]?.time ?? ""), end = Date.parse(points.at(-1)?.time ?? "");
   const x = (index: number) => start === end ? 322 : 44 + 556 * (Date.parse(points[index].time) - start) / (end - start);
-  const y = (score: number) => 214 - score * 1.96;
-  const pointY = (item: Point) => y(item.score / (item.maximum ?? 100) * 100);
+  const axisMaximum = totalMode ? Math.max(1, ...points.map(item => item.maximum ?? 100)) : 100;
+  const y = (score: number) => 214 - (score / axisMaximum) * 196;
+  const pointY = (item: Point) => y(totalMode ? item.score : item.score / (item.maximum ?? 100) * 100);
   return (
     <section className="panel grade-trend">
       <h2>{classScope ? "班级平均分趋势" : "个人成绩趋势"}</h2>
@@ -136,10 +137,11 @@ export function GradeTrend({ data, user, revision, profiles, onExamSelect }: {
       {showChart && (
         <>
           <svg key={url} viewBox="0 0 640 245" role="img" aria-label={classScope ? `${course}班级平均分，按考试日期显示` : `${label}成绩曲线，按考试日期显示`}>
-            {[0, 25, 50, 75, 100].map((tick) => (
+            {totalMode && <text x="44" y="11">总分（分）</text>}
+            {[0, 0.25, 0.5, 0.75, 1].map(fraction => fraction * axisMaximum).map((tick) => (
               <g key={tick}>
                 <line x1="44" x2="600" y1={y(tick)} y2={y(tick)} className="trend-grid" />
-                <text x="36" y={y(tick)} textAnchor="end" dominantBaseline="middle">{tick}</text>
+                <text x="36" y={y(tick)} textAnchor="end" dominantBaseline="middle">{formatScore(tick)}</text>
               </g>
             ))}
             {points.length > 1 && <polyline pathLength="1" points={points.map((item, index) => `${x(index)},${pointY(item)}`).join(" ")} />}
@@ -166,7 +168,7 @@ export function GradeTrend({ data, user, revision, profiles, onExamSelect }: {
             {classScope ? ` · ${point.count} 人参评` : ` · ${point.exam}`}
             {totalMode && ` · 已出分 ${point.count} / ${point.expected} 科`}
           </p>
-          {points.some(item => item.maximum && item.maximum !== 100) && <small>曲线按各场满分折算为百分制。</small>}
+          {!totalMode && points.some(item => item.maximum && item.maximum !== 100) && <small>曲线按各场满分折算为百分制。</small>}
           {!classScope && selectedExam?.id && onExamSelect && <button className="link"
             onClick={() => onExamSelect(selectedExam.id!)}>查看该场各科成绩</button>}
           {totalMode && <div className="table"><table>
