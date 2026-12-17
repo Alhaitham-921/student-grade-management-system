@@ -25,9 +25,14 @@ Copy-Item -LiteralPath $node -Destination (Join-Path $app 'node.exe')
 Copy-Item -LiteralPath $NodeLicense -Destination (Join-Path $app 'LICENSE-Node.txt')
 Copy-Item -LiteralPath (Join-Path $root 'native-web/LICENSE-cJSON') -Destination $app
 Copy-Item -LiteralPath (Join-Path $staging 'native/sgms-worker.exe') -Destination $app
-foreach ($name in 'server.mjs','assessments.mjs','grade-history.mjs','score-input.mjs','dist') {
+foreach ($name in 'server.mjs','assessments.mjs','grade-history.mjs','score-input.mjs') {
     Copy-Item -LiteralPath (Join-Path $web $name) -Destination $app -Recurse
 }
+# 只复制当前构建（Vite 不自动清空 dist，整目录复制会夹带历史构建的旧资源）。
+$dist = Join-Path $app 'dist'
+New-Item -ItemType Directory -Force $dist | Out-Null
+Copy-Item -LiteralPath (Join-Path $web 'dist/index.html') -Destination $dist
+Copy-Item -LiteralPath (Join-Path $web 'dist/assets') -Destination $dist -Recurse
 Push-Location $web
 try {
     $modules = @(npm.cmd ls --omit=dev --all --parseable)
