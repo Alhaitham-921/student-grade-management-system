@@ -36,7 +36,7 @@ const pageDescriptions: Record<string, string> = {
   考试任务: "安排本科目考试，查看各班登记与提交进度。",
   成绩分析: "查看有权访问的成绩趋势与历史表现。",
   成绩复核: "按状态查看考试成绩复核申请。",
-  学生管理: "按班级查找学生，维护档案及授课教师。",
+  学生管理: "按班级查找学生，维护档案、班级及授课教师。",
   教师管理: "查看教师账号、任教科目和授权范围。",
   班级管理: "维护班级名称、状态及授课教师。",
   成绩查询: "按科目、班级和考试查阅成绩与统计。",
@@ -129,7 +129,7 @@ function App() {
     [index, setIndex] = useState(1),
     [sort, setSort] = useState<{ key: "id" | "name" | "score"; descending: boolean }>(),
     [loading, setLoading] = useState(false),
-    [drawer, setDrawer] = useState<{ op: string; value: any } | null>(null),
+    [drawer, setDrawer] = useState<{ op: string; value: any; transferFrom?: number } | null>(null),
     [busy, setBusy] = useState(false),
     [menu, setMenu] = useState(false);
   const dialog = useRef<HTMLDialogElement>(null);
@@ -1124,14 +1124,12 @@ function App() {
                             {user.role !== 2 && (
                               <td>
                                 {user.role === 0 && page === "学生管理" ? (
-                                  <button
-                                    className="link"
-                                    onClick={() =>
-                                      setDrawer({ op: "student", value: { ...s } })
-                                    }
-                                  >
-                                    编辑
-                                  </button>
+                                  <div className="actions">
+                                    <button className="link" onClick={() => setDrawer({ op: "student", value: { ...s } })}>编辑</button>
+                                    <button className="link" onClick={() => setDrawer({
+                                      op: "student", value: { ...s }, transferFrom: s.classId,
+                                    })}>更换班级</button>
+                                  </div>
                                 ) : user.role === 1 ? (
                                   <div className="actions">
                                     <button className="link" disabled={!entryTargets(s, "new").length}
@@ -1503,7 +1501,9 @@ function App() {
                     }
                     return;
                   }
-                  const message = drawer.op === "class-teachers"
+                  const message = drawer.transferFrom !== undefined
+                    ? `确认将${drawer.value.name}从${className(drawer.transferFrom)}转至${className(drawer.value.classId)}？`
+                    : drawer.op === "class-teachers"
                     ? `确认对${className(drawer.value.id)}全班${drawer.value.mode === "add" ? "添加" : "移除"}所选教师？`
                     : "确认保存以上信息？";
                   if (!window.confirm(message)) return;
@@ -1539,6 +1539,7 @@ function App() {
                   </p>
                 ) : (
                   Object.entries(drawer.value)
+                    .filter(([k]) => drawer.transferFrom === undefined || k === "classId")
                     .filter(([k]) => !["grades", "teachers"].includes(k) && !(k === "id" && drawer.op === "class"))
                     .filter(([k]) => !(k === "password" && drawer.op === "teacher" && data.users.some(u => u.username === drawer.value.id)))
                     .map(([k, v]) => (
@@ -1572,9 +1573,9 @@ function App() {
                             }
                           >
                             {data.classes
-                              .filter((c) => !c.inactive)
+                              .filter((c) => !c.inactive || c.id === v)
                               .map((c) => (
-                                <option key={c.id} value={c.id}>
+                                <option key={c.id} value={c.id} disabled={c.inactive}>
                                   {c.name}
                                 </option>
                               ))}
@@ -1627,7 +1628,8 @@ function App() {
                       </label>
                     ))
                 )}
-                {drawer.op === "student" && (
+                {drawer.transferFrom !== undefined && <p>当前班级 · {className(drawer.transferFrom)}。转班时保留已有成绩和授课教师。</p>}
+                {drawer.op === "student" && drawer.transferFrom === undefined && (
                   <fieldset>
                     <legend>授课教师</legend>
                     {data.users
@@ -1665,7 +1667,9 @@ function App() {
                   >
                     取消
                   </button>
-                  <button disabled={busy}>预览并确认</button>
+                  <button disabled={busy || drawer.transferFrom === drawer.value.classId && drawer.transferFrom !== undefined}>
+                    {drawer.transferFrom === undefined ? "预览并确认" : "确认转班"}
+                  </button>
                 </div>
               </form>
             )}
