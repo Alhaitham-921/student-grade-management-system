@@ -33,6 +33,8 @@ tmp*/
 !.env.example
 
 # Duplicate archives and unrelated course materials
+/00_上台演示/
+/课程归档/
 *.zip
 /课件/
 /ppt/
